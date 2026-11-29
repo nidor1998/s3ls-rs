@@ -316,6 +316,44 @@ impl<F: PageFetcher + Clone + 'static> ListingEngine<F> {
         }
     }
 
+    /// Fetch one page, giving up as soon as the pipeline is cancelled.
+    ///
+    /// Returns `Ok(None)` when cancellation arrives while the request is in
+    /// flight. Without this race, Ctrl+C had no effect until the request
+    /// returned: a stalled connection (the SDK sets no read or operation
+    /// timeout by default) could not be interrupted at all, and a request in
+    /// retry backoff delayed shutdown until every attempt was exhausted.
+    /// Dropping the fetch future aborts the underlying HTTP request.
+    ///
+    /// The fetch is polled first (`biased`), so a page that is already
+    /// available is never discarded in favor of a simultaneous cancellation.
+    #[allow(clippy::too_many_arguments)]
+    async fn fetch_page_unless_cancelled(
+        &self,
+        mode: ListingMode,
+        max_keys: i32,
+        prefix: Option<&str>,
+        delimiter: Option<&str>,
+        continuation_token: Option<&str>,
+        key_marker: Option<&str>,
+        version_id_marker: Option<&str>,
+    ) -> Result<Option<ListPage>> {
+        self.api_call_counter.fetch_add(1, Ordering::Relaxed);
+        tokio::select! {
+            biased;
+            page = self.fetcher.fetch_page(
+                mode,
+                max_keys,
+                prefix,
+                delimiter,
+                continuation_token,
+                key_marker,
+                version_id_marker,
+            ) => page.map(Some),
+            _ = self.cancellation_token.cancelled() => Ok(None),
+        }
+    }
+
     /// Send a batch of entries to the channel, returning `true` if sending
     /// should stop (cancellation or receiver dropped).
     /// When `max_depth` is set, entries beyond the depth limit are replaced
@@ -463,10 +501,8 @@ impl<F: PageFetcher + Clone + 'static> ListingEngine<F> {
                 debug!("list_sequential rate-limit wait cancelled");
                 break;
             }
-            self.api_call_counter.fetch_add(1, Ordering::Relaxed);
-            let page = self
-                .fetcher
-                .fetch_page(
+            let Some(page) = self
+                .fetch_page_unless_cancelled(
                     mode,
                     max_keys,
                     prefix.as_deref(),
@@ -475,7 +511,11 @@ impl<F: PageFetcher + Clone + 'static> ListingEngine<F> {
                     key_marker.as_deref(),
                     version_id_marker.as_deref(),
                 )
-                .await?;
+                .await?
+            else {
+                debug!("list_sequential cancelled during an in-flight request");
+                break;
+            };
 
             // Send objects (with synthetic CommonPrefix for keys beyond max_depth)
             if self
@@ -609,10 +649,8 @@ impl<F: PageFetcher + Clone + 'static> ListingEngine<F> {
                 if self.acquire_rate_limit().await {
                     return Ok(());
                 }
-                self.api_call_counter.fetch_add(1, Ordering::Relaxed);
-                let page = self
-                    .fetcher
-                    .fetch_page(
+                let Some(page) = self
+                    .fetch_page_unless_cancelled(
                         mode,
                         max_keys,
                         prefix.as_deref(),
@@ -621,7 +659,10 @@ impl<F: PageFetcher + Clone + 'static> ListingEngine<F> {
                         key_marker.as_deref(),
                         version_id_marker.as_deref(),
                     )
-                    .await?;
+                    .await?
+                else {
+                    return Ok(());
+                };
 
                 // Send objects at this level
                 if self.send_listed_entries(page.objects, sender, None).await? {
@@ -3718,5 +3759,78 @@ mod tests {
 
         assert!(entries.is_empty());
         assert_eq!(engine.api_call_counter.load(Ordering::Relaxed), 0);
+    }
+
+    /// Fetcher whose request never completes, simulating a stalled
+    /// connection. It signals once the request is in flight.
+    #[derive(Clone)]
+    struct StalledFetcher {
+        in_flight: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl PageFetcher for StalledFetcher {
+        async fn fetch_page(
+            &self,
+            _mode: ListingMode,
+            _max_keys: i32,
+            _prefix: Option<&str>,
+            _delimiter: Option<&str>,
+            _continuation_token: Option<&str>,
+            _key_marker: Option<&str>,
+            _version_id_marker: Option<&str>,
+        ) -> Result<ListPage> {
+            self.in_flight.notify_one();
+            std::future::pending().await
+        }
+    }
+
+    /// Cancel while a request is stalled and assert the listing returns.
+    /// Regression test: the fetch was once awaited without racing the
+    /// cancellation token, so Ctrl+C could not interrupt a stalled request.
+    async fn cancel_during_stalled_fetch(delimiter: Option<&str>, max_parallel: u16) {
+        let token = create_pipeline_cancellation_token();
+        let in_flight = Arc::new(tokio::sync::Notify::new());
+        let engine = make_engine_with_token(
+            StalledFetcher {
+                in_flight: in_flight.clone(),
+            },
+            "bucket",
+            Some("p/"),
+            delimiter,
+            max_parallel,
+            5,
+            false,
+            token.clone(),
+        );
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(10);
+        let listing =
+            tokio::spawn(
+                async move { engine.list_dispatch(ListingMode::Objects, &tx, 1000).await },
+            );
+
+        in_flight.notified().await;
+        token.cancel();
+
+        let result = tokio::time::timeout(Duration::from_secs(5), listing)
+            .await
+            .expect("listing must stop when cancelled during a stalled request")
+            .unwrap();
+        assert!(
+            result.is_ok(),
+            "cancellation is a graceful stop: {result:?}"
+        );
+        assert!(rx.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn sequential_cancelled_during_stalled_fetch() {
+        cancel_during_stalled_fetch(Some("/"), 1).await;
+    }
+
+    #[tokio::test]
+    async fn parallel_cancelled_during_stalled_fetch() {
+        cancel_during_stalled_fetch(None, 4).await;
     }
 }
