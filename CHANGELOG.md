@@ -5,13 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.4.3] - 2026-12-06
 
 ### Fixed
 
 - Ctrl+C now interrupts an S3 list request that is already in flight. Previously, cancellation was only checked
   between pages, so a stalled connection could not be interrupted by Ctrl+C, and a request in retry backoff delayed
   shutdown until all attempts finished.
+
+### Changed
+
+- aws-sdk-s3 `v1.161.0 -> v1.163.0`
+- Updated other dependencies
 
 ## [1.4.2] - 2026-11-28
 
