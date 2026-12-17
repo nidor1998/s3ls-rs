@@ -1354,33 +1354,46 @@ Conclusion: for its stated purpose — listing objects and buckets on Amazon S3 
 <details>
 <summary>Click to expand the full assessment</summary>
 
-**Evaluator:** OpenAI Codex; **model:** GPT-5 (the exact variant is not exposed in this session); **Effort:** not exposed in this session. Assessed the source state of commit `263acdb` on 2026-09-13.
+**Is s3ls reliable?** For routine browsing of a stable bucket, yes. For proving that every object is present, a listing alone is insufficient. In local tests, two successful runs gave different object counts at the same depth limit, and two distinct names could appear identical. If a missing entry would affect a backup, migration, or deletion decision, compare the full names and counts with an independent inventory before acting.
 
-This is an independent, from-scratch assessment of the whole application source: all 38 Rust files under `src/` and `build.rs`. I examined the object and bucket listing paths, configuration and credentials, filters, sorting, every output format, cancellation and error handling, and the embedded tests. I also checked the process-level and live-AWS integration test suites, `Cargo.toml`/`Cargo.lock`, `deny.toml`, CI workflows, and the supplied `lcov.info` and `llvm-cov-report.txt`. No other AI assessment was used as evidence.
+#### What the command can do
 
-#### Verification and evidence
+The CLI requests lists of buckets, directory buckets, objects, versions, and delete markers. Its listing code has no operation to download object contents, upload data, delete objects, or change bucket settings. The separate live AWS test suite creates and deletes resources.
 
-On this source state, `cargo test --locked --offline --all-targets` passed 506 library tests, 13 binary tests, and 6 process-level integration tests. `cargo fmt --all --check`, `cargo clippy --locked --offline --all-features -- -D warnings`, and `cargo deny -L error check` passed. The eight `tests/e2e_*.rs` suites are gated by `cfg(e2e_test)` and ran **zero tests** in that local command; I did not run a live-AWS test or regenerate coverage.
+The CLI accepts both HTTP and HTTPS endpoints. Its configuration log redacts explicit secret keys and session tokens, but trace output can include the endpoint URL, bucket, prefix, and pagination information. Debug logs can include individual object names. Use a trusted HTTPS endpoint and keep sensitive values out of URLs and command arguments. The [credential code](src/types/mod.rs) clears its `AccessKeys` fields on drop. The [argument parser](src/config/args/mod.rs) also holds separate copies as ordinary strings.
 
-The available `lcov.info` and `llvm-cov-report.txt` were generated against a different source revision that included key-range splitting. Their totals are therefore **not coverage measurements for the restored code** and are excluded from this judgment. I did not regenerate them or run the live-AWS suite.
+#### What affects completeness
 
-#### Assessment
+The [listing engine](src/storage/s3/mod.rs) follows pages and reports an error if a truncated object page lacks a continuation token or a truncated version page lacks a next key marker. It rejects an immediately repeated token or key/version marker pair. [Bucket listings](src/bucket_lister.rs) also reject immediately repeated tokens. These checks compare consecutive pages only. Separate requests can observe changes made during a listing.
 
-The production S3 calls are read-only listing operations: `ListObjectsV2`, `ListObjectVersions`, `ListBuckets`, and `ListDirectoryBuckets`. Mutating calls appear in the live-AWS test fixture, not the CLI listing path. The AWS SDK handles transport, signing, credentials, retries, and optional timeouts. Explicit access keys are masked in the application's `Debug` output, and the no-sign option uses the SDK's no-credentials mode. Text output escapes ASCII control characters in S3-supplied names by default; JSON serialization preserves valid NDJSON structure. `--raw-output` and an explicitly configured `http://` endpoint intentionally relax those protections.
+The following results came from the CLI against a local server with simulated S3 responses. Each command exited with status 0.
 
-The listing pipeline uses bounded channels and a semaphore for concurrent requests. It propagates SDK, filter, worker, and output errors; guards against missing or immediately repeated pagination markers; and checks cancellation during listing and output. Recursive parallelism comes from discovering `/`-delimited prefixes; a flat or heavily skewed key space can still require mostly sequential pagination. `--no-sort` streams object entries, while the default sort collects them all before output.
+| Case | Observed result |
+| --- | --- |
+| A bucket contained an object named `dir/` and another named `dir/file`. Both runs used `-r --max-depth 1 --json --summarize`. | With `--max-parallel-listings 1`, the CLI printed `dir/` as both an object and a prefix and counted one object. With 64 workers, it printed only the prefix and counted zero objects. The parallel traversal stopped before opening that prefix. |
+| One of two object records lacked `LastModified`. | Only the dated object appeared. There was no warning. The conversion code also skips records without a key and treats missing or negative sizes as zero. |
+| The target prefix was `data` and the keys were `data/x` and `datax`. | With `--json --show-relative-path`, both keys appeared as `x`. |
+| One key contained a newline between `a` and `b`. The other contained the literal characters `a\x0ab`. | One-per-line output displayed both as `a\x0ab`. JSON preserved the distinction. |
 
-#### Findings and limits
+For exact names, use `--json` without `--show-relative-path`. For a full current-object listing, use `--recursive` without a depth limit or filters. A `Prefix` row groups names and contributes nothing to the object count. With `--all-versions`, the summary counts each returned object version separately and reports delete markers separately.
 
-- **Custom AWS file flags require an explicit profile:** `--aws-config-file` and `--aws-shared-credentials-file` are recorded in the client config, but `build_profile_files()` is used only for `S3Credentials::Profile` in `src/storage/s3/client_builder.rs`. With default environment credentials, those flag values do not replace the SDK's ambient file locations. A user who supplies only a custom file path can authenticate with unintended ambient credentials or fail to authenticate; pair the file flags with `--target-profile` or use the SDK's standard environment configuration.
-- **Silent omission on malformed object metadata:** `convert_object`, `convert_object_version`, and `convert_delete_marker` return `None` when the key or last-modified timestamp is absent or invalid, and the page fetcher drops those entries with `filter_map` or equivalent loops (`src/storage/s3/mod.rs`). The command can therefore exit successfully with an incomplete result from a malformed S3-compatible response. This is less likely against conforming AWS S3 responses, but matters when completeness is the reason for using the tool.
-- **Pagination guards cover only immediate repetition:** object, version, and bucket loops reject a marker equal to the previous marker. A nonconforming endpoint that cycles through two or more markers can keep a listing running and issuing requests. The default object-listing rate is unrestricted unless `--rate-limit-api` is supplied.
-- **Parallelism depends on key hierarchy:** the restored engine has no key-range splitting. Flat buckets and one dominant prefix can leave most workers idle, with latency approaching sequential listing.
-- **Memory and consistency are operational limits:** sorted object listing retains every entry in memory; bucket listing retains every bucket even with `--no-sort`. Streaming object mode uses bounded queues, but their default capacity is 200,000 entries per channel, so memory use can still be substantial. A listing is not a point-in-time snapshot, so concurrent bucket mutations can change what pagination returns. The code cannot promise an audit-complete inventory under mutation.
-- **Credential and output safeguards have boundaries:** `AccessKeys` zeroizes its own strings on drop, but CLI argument strings, clones, and SDK-held credential copies are outside that guarantee. The text escape routine handles ASCII C0/DEL controls; it does not neutralize every Unicode formatting character. Users can also select raw output or plaintext HTTP for a custom endpoint.
-- **Test evidence is strong but not exhaustive:** CI runs normal cargo tests and static checks, while the live-AWS suites require an explicit cfg and credentials. The supplied coverage artifacts do not measure the restored source state, and this pass did not run live-service tests. Custom endpoint behavior, error-path combinations, and large mutable listings remain the main evidence gaps.
+Sorting holds all matching entries in memory. With `--no-sort`, output can start before the last request succeeds, so a failure can leave a partial file. Check the exit status and confirm that the receiving program read the entire output. The [CLI](src/bin/s3ls/main.rs) treats a closed output pipe as success. A handled Ctrl+C during object or version listing returns 130.
 
-**Reliability judgment:** This is a well-tested, read-only listing tool with sensible defaults for ordinary inspection. I would not treat a successful exit as proof of complete inventory on a nonconforming endpoint or a changing bucket. For a completeness-sensitive workflow, use independent counts or S3 Inventory and account for the findings above.
+#### Review and test evidence
+
+On 2026-12-17, Codex reviewed version 1.4.3 at commit `f271358`, covering all 40 Rust files under `src/`, including embedded tests, all 12 Rust files under `tests/`, and `build.rs`. The review did not audit third-party dependency source or verify distributed binaries.
+
+- `cargo test --all-features --locked --offline --quiet` reported **619 passed, 0 failed, 1 ignored**. The passing time-zone test runs the ignored helper in a separate process.
+- The eight E2E suites contain 115 tests. They were type-checked with `--cfg e2e_test` during this review. No live AWS tests were run. The [large-listing test](tests/e2e_large_listing.rs) compares sets of names for a 16,082-object fixture. Set equality detects missing or unexpected names but cannot detect duplicate rows.
+
+The supplied `lcov.info` contains 37 source records, including test code. It has no per-suite labels, branch measurements, or commit identifier. Separate unit and E2E coverage rates cannot be recovered from it. Its summary counters and individual records give different totals.
+
+| Coverage measure | Sum of file summaries | Individual records with a positive execution count |
+| --- | ---: | ---: |
+| Lines | 9,806 / 9,920 (98.85%) | 9,441 / 9,497 (99.41%) |
+| Functions | 931 / 946 (98.41%) | 1,215 / 1,364 (89.08%) |
+
+The summaries use `LH/LF` and `FNH/FNF`. The individual counts use `DA` and `FNDA`. The file does not explain the discrepancy. These percentages measure which code ran. They do not estimate the chance that a listing is complete.
 
 </details>
 
