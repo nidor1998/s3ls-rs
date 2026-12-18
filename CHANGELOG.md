@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- [Breaking change] `--recursive`, `--max-depth`, `--sort`, `--reverse`, `--header`, `--json`, and `--tsv` no longer
+  read their values from the `RECURSIVE`, `MAX_DEPTH`, `SORT`, `REVERSE`, `HEADER`, `JSON`, and `TSV` environment
+  variables. These generic variable names could be set by a shell, a CI system, or another tool for an unrelated
+  purpose and unintentionally change what s3ls does (for example, `JSON=true` switched the output to NDJSON). These
+  options are now set only on the command line. All other options are still read from their environment variables.
+
 ## [1.4.3] - 2026-12-06
 
 ### Fixed

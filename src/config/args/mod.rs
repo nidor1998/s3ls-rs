@@ -116,13 +116,7 @@ pub struct CLIArgs {
     // General options
     // -----------------------------------------------------------------------
     /// List all objects recursively (enables parallel listing)
-    #[arg(
-        short = 'r',
-        long,
-        env,
-        default_value_t = false,
-        help_heading = "General"
-    )]
+    #[arg(short = 'r', long, default_value_t = false, help_heading = "General")]
     pub recursive: bool,
 
     /// List all versions including delete markers
@@ -145,7 +139,7 @@ pub struct CLIArgs {
     pub hide_delete_markers: bool,
 
     /// Maximum depth for recursive listing (requires --recursive)
-    #[arg(long, requires = "recursive", env = "MAX_DEPTH", value_parser = clap::value_parser!(u16).range(1..), help_heading = "General")]
+    #[arg(long, requires = "recursive", value_parser = clap::value_parser!(u16).range(1..), help_heading = "General")]
     pub max_depth: Option<u16>,
 
     /// Filter buckets by name prefix (bucket listing only)
@@ -234,17 +228,11 @@ pub struct CLIArgs {
     // Sort options
     // -----------------------------------------------------------------------
     /// Sort results by field(s), comma-separated (default: key for objects, bucket for bucket listing)
-    #[arg(
-        long,
-        env,
-        value_delimiter = ',',
-        ignore_case = true,
-        help_heading = "Sort"
-    )]
+    #[arg(long, value_delimiter = ',', ignore_case = true, help_heading = "Sort")]
     pub sort: Vec<SortField>,
 
     /// Reverse the sort order
-    #[arg(long, env, default_value_t = false, help_heading = "Sort")]
+    #[arg(long, default_value_t = false, help_heading = "Sort")]
     pub reverse: bool,
 
     /// Disable sorting and stream results directly in arbitrary order (reduces memory usage)
@@ -347,7 +335,6 @@ pub struct CLIArgs {
     /// Add a header row to each column
     #[arg(
         long,
-        env,
         default_value_t = false,
         conflicts_with = "json",
         help_heading = "Display"
@@ -355,7 +342,7 @@ pub struct CLIArgs {
     pub header: bool,
 
     /// Output as NDJSON (one JSON object per line)
-    #[arg(long, env, default_value_t = false, help_heading = "Display")]
+    #[arg(long, default_value_t = false, help_heading = "Display")]
     pub json: bool,
 
     /// Show only objects, hiding common prefixes (directory markers) from output
@@ -401,7 +388,6 @@ pub struct CLIArgs {
     /// `--tsv` cannot be combined with `--json`.
     #[arg(
         long,
-        env,
         default_value_t = false,
         conflicts_with = "json",
         help_heading = "Display"
