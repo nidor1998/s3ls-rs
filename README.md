@@ -1017,10 +1017,10 @@ Options:
   -V, --version     Print version
 
 General:
-  -r, --recursive              List all objects recursively (enables parallel listing) [env: RECURSIVE=]
+  -r, --recursive              List all objects recursively (enables parallel listing)
       --all-versions           List all versions including delete markers [env: LIST_ALL_VERSIONS=]
       --hide-delete-markers    Hide delete markers from version listing (requires --all-versions) [env: HIDE_DELETE_MARKERS=]
-      --max-depth <MAX_DEPTH>  Maximum depth for recursive listing (requires --recursive) [env: MAX_DEPTH=]
+      --max-depth <MAX_DEPTH>  Maximum depth for recursive listing (requires --recursive)
 
 Bucket Listing:
       --bucket-name-prefix <BUCKET_NAME_PREFIX>
@@ -1047,8 +1047,8 @@ Filtering:
           Comma-separated list of storage classes to include [env: STORAGE_CLASS=]
 
 Sort:
-      --sort <SORT>  Sort results by field(s), comma-separated (default: key for objects, bucket for bucket listing) [env: SORT=] [possible values: key, size, date, bucket, region]
-      --reverse      Reverse the sort order [env: REVERSE=]
+      --sort <SORT>  Sort results by field(s), comma-separated (default: key for objects, bucket for bucket listing) [possible values: key, size, date, bucket, region]
+      --reverse      Reverse the sort order
       --no-sort      Disable sorting and stream results directly in arbitrary order (reduces memory usage) [env: NO_SORT=]
 
 Display:
@@ -1063,11 +1063,11 @@ Display:
       --show-owner               Show OWNER_DISPLAY_NAME and OWNER_ID columns [env: SHOW_OWNER=]
       --show-restore-status      Show IS_RESTORE_IN_PROGRESS and RESTORE_EXPIRY_DATE columns [env: SHOW_RESTORE_STATUS=]
       --show-local-time          Display timestamps in local time instead of UTC [env: SHOW_LOCAL_TIME=]
-      --header                   Add a header row to each column [env: HEADER=]
-      --json                     Output as NDJSON (one JSON object per line) [env: JSON=]
+      --header                   Add a header row to each column
+      --json                     Output as NDJSON (one JSON object per line)
       --show-objects-only        Show only objects, hiding common prefixes (directory markers) from output [env: SHOW_OBJECTS_ONLY=]
       --raw-output               Emit raw S3 key/prefix bytes without escaping control characters [env: RAW_OUTPUT=]
-      --tsv                      Emit tab-separated text (TSV) instead of the default whitespace-aligned columns [env: TSV=]
+      --tsv                      Emit tab-separated text (TSV) instead of the default whitespace-aligned columns
   -1, --one                      Display only the key (or bucket name), one per line, with no other columns. All `--show-*` options are ignored. For object listings, common prefixes are emitted unless `--show-objects-only` is set [env: ONE_LINE=]
 
 Tracing/Logging:

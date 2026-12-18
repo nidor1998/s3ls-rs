@@ -2309,3 +2309,33 @@ rusty_fork_test! {
         assert_eq!(cli.target, "s3://from-cli");
     }
 }
+
+// These option names are too generic to be read from the environment: a variable such as
+// JSON, SORT or RECURSIVE may be set by a shell, a CI system or another tool for an
+// unrelated purpose, and would silently change what s3ls does.
+#[test]
+fn generic_option_names_are_not_read_from_env() {
+    use clap::CommandFactory;
+
+    const NO_ENV_OPTIONS: [&str; 7] = [
+        "recursive",
+        "max_depth",
+        "sort",
+        "reverse",
+        "header",
+        "json",
+        "tsv",
+    ];
+
+    let command = CLIArgs::command();
+    for name in NO_ENV_OPTIONS {
+        let arg = command
+            .get_arguments()
+            .find(|arg| arg.get_id() == name)
+            .unwrap_or_else(|| panic!("option {name} not found"));
+        assert!(
+            arg.get_env().is_none(),
+            "option {name} must not be read from an environment variable"
+        );
+    }
+}
