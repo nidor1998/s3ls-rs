@@ -172,7 +172,7 @@ Parallel listing is disabled by default for Express One Zone directory buckets d
 
 **CommonPrefixes pollution** — When querying with a delimiter during in-progress multipart uploads, the `CommonPrefixes` response includes prefixes associated with those uploads. This can produce spurious prefixes that don't correspond to actual object key hierarchies, making prefix-based parallelization unreliable.
 
-s3ls detects Express One Zone buckets by their `--x-s3` name suffix and falls back to sequential listing as a conservative default. Pass `--allow-parallel-listings-in-express-one-zone` to opt in.
+s3ls detects Express One Zone buckets by their `--x-s3` name suffix, and access points for directory buckets by their `--xa-s3` name suffix, and falls back to sequential listing as a conservative default. Pass `--allow-parallel-listings-in-express-one-zone` to opt in.
 
 To enable parallel listing on Express One Zone buckets:
 
