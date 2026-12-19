@@ -18,7 +18,7 @@ use tracing::debug;
 use crate::config::ClientConfig;
 use crate::storage::StorageTrait;
 use crate::types::token::PipelineCancellationToken;
-use crate::types::{ListEntry, S3Object, VersionInfo};
+use crate::types::{EXPRESS_ONEZONE_ACCESS_POINT_SUFFIX, ListEntry, S3Object, VersionInfo};
 use leaky_bucket::RateLimiter;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -298,12 +298,11 @@ pub(crate) struct ListingEngine<F: PageFetcher + Clone> {
 }
 
 impl<F: PageFetcher + Clone + 'static> ListingEngine<F> {
-    /// Returns true if the bucket is an Express One Zone bucket.
+    /// Returns true if the bucket is a directory bucket or an access point
+    /// for one: both list Express One Zone objects.
     fn is_express_onezone_storage(&self) -> bool {
         self.bucket.ends_with(EXPRESS_ONEZONE_STORAGE_SUFFIX)
-            || self
-                .bucket
-                .ends_with(crate::types::EXPRESS_ONEZONE_ACCESS_POINT_SUFFIX)
+            || self.bucket.ends_with(EXPRESS_ONEZONE_ACCESS_POINT_SUFFIX)
     }
 
     /// Acquire a rate limiter token before making an S3 API call.
