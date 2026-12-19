@@ -183,6 +183,8 @@ s3ls --recursive --allow-parallel-listings-in-express-one-zone s3://my-bucket--u
 
 An access point for directory buckets can be specified by its name or by its ARN. When it is specified by its ARN, s3ls uses the region of the ARN, so `--target-region` is not necessary (if it is specified, it must match the region of the ARN). When it is specified by its name, specify the region as usual.
 
+s3ls sends only the access point name of the ARN to Amazon S3: the account ID of the ARN is checked for its format, but it is not verified against the owner of the access point. An ARN with a wrong account ID therefore lists the access point of that name instead of failing.
+
 ```bash
 s3ls --recursive s3://my-access-point--usw2-az1--xa-s3/
 s3ls --recursive s3://arn:aws:s3express:us-west-2:111111111111:accesspoint/my-access-point--usw2-az1--xa-s3/
