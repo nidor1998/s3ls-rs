@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Support access points specified by ARN. Previously, an ARN target was split at the first `/`, so the access point
+  name was handled as part of the prefix and the listing failed.
+  - Access points for general purpose buckets, including Multi-Region Access Points
+    (e.g. `s3://arn:aws:s3:ap-northeast-1:000000000000:accesspoint/my-access-point/prefix`).
+  - Access points for directory buckets (Amazon S3 Express One Zone)
+    (e.g. `s3://arn:aws:s3express:ap-northeast-1:000000000000:accesspoint/my-access-point--apne1-az4--xa-s3/prefix`).
+    The region of the ARN is used when `--target-region` is not specified; a `--target-region` that does not match
+    the region of the ARN is rejected.
+  - S3 Object Lambda access point ARNs and S3 on Outposts access point ARNs are passed to the AWS SDK as they are.
+  - The resource of an ARN can be delimited by `/` or `:` (e.g. `accesspoint/my-access-point` or
+    `accesspoint:my-access-point`).
+  - Any other ARN (e.g. `s3://arn:aws:s3:::my-bucket`) is now rejected as an invalid target.
+- A target whose name ends with `--xa-s3` (an access point for directory buckets) is now handled as S3 Express One
+  Zone, in the same way as a directory bucket name ending with `--x-s3`: parallel listing is disabled by default
+  (`--allow-parallel-listings-in-express-one-zone` enables it). Previously, such an access point was listed in
+  parallel as a general purpose bucket.
+
 ### Changed
 
 - [Breaking change] `--recursive`, `--max-depth`, `--sort`, `--reverse`, `--header`, `--json`, and `--tsv` no longer

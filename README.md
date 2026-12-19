@@ -32,6 +32,7 @@ This demo shows listing approximately 360,000 objects per second, listing 1,100,
     * [Powerful filtering](#powerful-filtering)
     * [S3 versioning](#s3-versioning)
     * [S3 Express One Zone support](#s3-express-one-zone-support)
+    * [S3 Access Points support](#s3-access-points-support)
     * [Flexible sorting](#flexible-sorting)
     * [Readable by both machines and humans](#readable-by-both-machines-and-humans)
     * [Low memory usage](#low-memory-usage)
@@ -172,13 +173,44 @@ Parallel listing is disabled by default for Express One Zone directory buckets d
 
 **CommonPrefixes pollution** — When querying with a delimiter during in-progress multipart uploads, the `CommonPrefixes` response includes prefixes associated with those uploads. This can produce spurious prefixes that don't correspond to actual object key hierarchies, making prefix-based parallelization unreliable.
 
-s3ls detects Express One Zone buckets by their `--x-s3` name suffix, and access points for directory buckets by their `--xa-s3` name suffix, and falls back to sequential listing as a conservative default. Pass `--allow-parallel-listings-in-express-one-zone` to opt in.
+s3ls detects Express One Zone by the name suffix — `--x-s3` (directory bucket) or `--xa-s3` ([access point for directory buckets](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-points-directory-buckets.html)) — and falls back to sequential listing as a conservative default. Pass `--allow-parallel-listings-in-express-one-zone` to opt in.
 
 To enable parallel listing on Express One Zone buckets:
 
 ```bash
 s3ls --recursive --allow-parallel-listings-in-express-one-zone s3://my-bucket--usw2-az1--x-s3/
 ```
+
+An access point for directory buckets can be specified by its name or by its ARN. When it is specified by its ARN, s3ls uses the region of the ARN, so `--target-region` is not necessary (if it is specified, it must match the region of the ARN). When it is specified by its name, specify the region as usual.
+
+s3ls sends only the access point name of the ARN to Amazon S3: the account ID of the ARN is checked for its format, but it is not verified against the owner of the access point. An ARN with a wrong account ID therefore lists the access point of that name instead of failing.
+
+```bash
+s3ls --recursive s3://my-access-point--usw2-az1--xa-s3/
+s3ls --recursive s3://arn:aws:s3express:us-west-2:111111111111:accesspoint/my-access-point--usw2-az1--xa-s3/
+```
+
+### S3 Access Points support
+
+An access point for general purpose buckets can be specified by its ARN or by its alias. A Multi-Region Access Point ARN is also accepted.
+
+```bash
+s3ls --recursive s3://arn:aws:s3:us-west-2:111111111111:accesspoint/my-access-point/logs/
+s3ls --recursive s3://my-access-point-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-s3alias/logs/
+```
+
+Access points for directory buckets are also supported. See [S3 Express One Zone support](#s3-express-one-zone-support).
+
+S3 Object Lambda access point ARNs and S3 on Outposts access point ARNs are passed to the AWS SDK as they are.
+
+```bash
+s3ls s3://arn:aws:s3-object-lambda:us-west-2:111111111111:accesspoint/my-object-lambda-access-point/
+s3ls s3://arn:aws:s3-outposts:us-west-2:111111111111:outpost/op-01234567890123456/accesspoint/my-access-point/
+```
+
+The resource of an ARN can be delimited by `/` or `:` (e.g. `accesspoint/my-access-point` or `accesspoint:my-access-point`).
+
+Other ARNs (e.g. a bucket ARN such as `s3://arn:aws:s3:::my-bucket`) are rejected as an invalid target.
 
 ### Flexible sorting
 

@@ -18,14 +18,12 @@ use tracing::debug;
 use crate::config::ClientConfig;
 use crate::storage::StorageTrait;
 use crate::types::token::PipelineCancellationToken;
-use crate::types::{ListEntry, S3Object, VersionInfo};
+use crate::types::{EXPRESS_ONEZONE_ACCESS_POINT_SUFFIX, ListEntry, S3Object, VersionInfo};
 use leaky_bucket::RateLimiter;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 const EXPRESS_ONEZONE_STORAGE_SUFFIX: &str = "--x-s3";
-/// Name suffix of an access point for a directory bucket.
-const EXPRESS_ONEZONE_ACCESS_POINT_SUFFIX: &str = "--xa-s3";
 
 /// Whether to use ListObjectsV2 or ListObjectVersions.
 #[derive(Clone, Copy)]
@@ -1493,11 +1491,11 @@ mod tests {
         assert_eq!(entries[0].key(), "prefix/express.txt");
     }
 
-    // An access point for a directory bucket (`--xa-s3`) lists the same
-    // Express One Zone objects, so it gets the same sequential default.
+    // 4b. dispatch_uses_sequential_for_express_one_zone_access_point
     #[tokio::test]
     async fn dispatch_uses_sequential_for_express_one_zone_access_point() {
-        // The mock only answers a request without a delimiter (sequential).
+        // An access point for directory buckets ends with --xa-s3, allow_express=false => sequential.
+        // The fetcher only answers a request without a delimiter (sequential recursive listing).
         let fetcher = MockPageFetcher::from_pages(
             Some("prefix/"),
             None,
@@ -1512,13 +1510,14 @@ mod tests {
         );
         let engine = make_engine(
             fetcher,
-            "my-ap--usw2-az1--xa-s3",
+            "my-ap--use1-az4--xa-s3",
             Some("prefix/"),
             None,
             4,
             3,
             false,
         );
+        assert!(engine.is_express_onezone_storage());
         let entries = collect_entries(&engine, ListingMode::Objects, 1000)
             .await
             .unwrap();
@@ -1527,9 +1526,18 @@ mod tests {
     }
 
     #[test]
-    fn express_one_zone_detection_needs_the_exact_suffix() {
-        let is_express = |bucket: &str| {
-            make_engine(
+    fn is_express_onezone_storage_test() {
+        for (bucket, expected) in [
+            ("bucket--x-s3", true),
+            ("bucket--xa-s3", true),
+            ("bucket-x-s3", false),
+            ("bucket--x-s3s", false),
+            ("bucket-xa-s3", false),
+            ("bucket--xa-s3s", false),
+            ("bucket", false),
+            ("arn:aws:s3:us-east-1:111111111111:accesspoint/my-ap", false),
+        ] {
+            let engine = make_engine(
                 MockPageFetcher::from_pages(None, None, vec![]),
                 bucket,
                 None,
@@ -1537,14 +1545,9 @@ mod tests {
                 4,
                 3,
                 false,
-            )
-            .is_express_onezone_storage()
-        };
-        assert!(is_express("my-bucket--usw2-az1--x-s3"));
-        assert!(is_express("my-ap--usw2-az1--xa-s3"));
-        assert!(!is_express("my-bucket"));
-        assert!(!is_express("bucket-xa-s3"));
-        assert!(!is_express("bucket--xa-s3s"));
+            );
+            assert_eq!(engine.is_express_onezone_storage(), expected, "{bucket}");
+        }
     }
 
     // 5. dispatch_uses_parallel_for_express_one_zone_when_allowed

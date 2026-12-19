@@ -127,6 +127,24 @@ impl S3Target {
             )));
         }
 
+        // An access point ARN may contain '/' ("...:accesspoint/<name>"), so it is split separately.
+        if let Some(result) = parse_arn_target(without_scheme) {
+            let arn_target = result.map_err(|()| {
+                error::S3lsError::InvalidUri(format!(
+                    "Unsupported ARN (only access point ARNs are supported): {s3_uri}"
+                ))
+            })?;
+            let prefix = arn_target
+                .rest
+                .strip_prefix('/')
+                .filter(|prefix| !prefix.is_empty())
+                .map(str::to_string);
+            return Ok(S3Target {
+                bucket: arn_target.bucket,
+                prefix,
+            });
+        }
+
         // Any UTF-8 string is a valid S3 key, so everything after the first '/' is the prefix,
         // exactly as given. '?' or '#' directly after the bucket name (e.g. "s3://bucket?x") is
         // neither part of a bucket name nor a prefix, so it is rejected instead of being guessed.
@@ -159,6 +177,128 @@ impl S3Target {
 
         Ok(S3Target { bucket, prefix })
     }
+}
+
+/// Name suffix of an access point for directory buckets (S3 Express One Zone).
+pub(crate) const EXPRESS_ONEZONE_ACCESS_POINT_SUFFIX: &str = "--xa-s3";
+
+/// A target that is given as an access point ARN.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ArnTarget<'a> {
+    /// The bucket to pass to the AWS SDK.
+    pub bucket: String,
+    /// The rest of the target after the access point name ("" or "/<prefix>").
+    pub rest: &'a str,
+    /// The region of the ARN, when the AWS SDK does not get it from `bucket`
+    /// (an access point for directory buckets), so that the client has to be configured with it.
+    pub region: Option<&'a str>,
+}
+
+/// Parses a target (without the "s3://" scheme) that is given as an ARN.
+///
+/// Returns `None` when the target is not an ARN, and `Some(Err(()))` when it is an ARN that is
+/// not a supported access point ARN.
+///
+/// The resource of an ARN is delimited by ':' or '/' ("accesspoint/<name>" or
+/// "accesspoint:<name>"), as the AWS SDK accepts both.
+///
+/// - General purpose bucket access point, including a Multi-Region Access Point
+///   ("arn:aws:s3:<region>:<account>:accesspoint/<name>", "arn:aws:s3::<account>:accesspoint/<alias>"),
+///   S3 Object Lambda access point
+///   ("arn:aws:s3-object-lambda:<region>:<account>:accesspoint/<name>") and
+///   S3 on Outposts access point
+///   ("arn:aws:s3-outposts:<region>:<account>:outpost/<outpost-id>/accesspoint/<name>"):
+///   the AWS SDK accepts the ARN as a bucket name, so the bucket is the whole ARN.
+/// - Access point for directory buckets
+///   ("arn:aws:s3express:<region>:<account>:accesspoint/<name>--<zone>--xa-s3"):
+///   the AWS SDK does not accept this ARN as a bucket name, so the bucket is the access point
+///   name and the region of the ARN is returned separately.
+pub(crate) fn parse_arn_target(without_scheme: &str) -> Option<Result<ArnTarget<'_>, ()>> {
+    if !without_scheme.starts_with("arn:") {
+        return None;
+    }
+    Some(try_parse_arn_target(without_scheme).ok_or(()))
+}
+
+fn try_parse_arn_target(without_scheme: &str) -> Option<ArnTarget<'_>> {
+    let mut fields = without_scheme.splitn(6, ':');
+    let _arn = fields.next()?;
+    let partition = fields.next()?;
+    let service = fields.next()?;
+    let region = fields.next()?;
+    let account = fields.next()?;
+    let resource_and_rest = fields.next()?;
+
+    let is_partition = partition
+        .strip_prefix("aws")
+        .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_lowercase() || c == '-'));
+    let is_region = region
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    let is_account = !account.is_empty() && account.chars().all(|c| c.is_ascii_digit());
+    if !is_partition || !is_region || !is_account {
+        return None;
+    }
+
+    // Only a Multi-Region Access Point ARN has no region.
+    if region.is_empty() && service != "s3" {
+        return None;
+    }
+
+    // The resource segments that precede the access point name.
+    let mut remaining = resource_and_rest;
+    let mut next_segment = || {
+        let (segment, after) = remaining.split_once([':', '/'])?;
+        remaining = after;
+        Some(segment)
+    };
+    match service {
+        "s3" | "s3-object-lambda" | "s3express" => {
+            if next_segment()? != "accesspoint" {
+                return None;
+            }
+        }
+        "s3-outposts" => {
+            if next_segment()? != "outpost" {
+                return None;
+            }
+            let outpost_id = next_segment()?;
+            if outpost_id.is_empty() || outpost_id.contains(['?', '#']) {
+                return None;
+            }
+            if next_segment()? != "accesspoint" {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+
+    // The access point name ends at the '/' that starts the prefix.
+    let (name, rest) = match remaining.find('/') {
+        Some(idx) => (&remaining[..idx], &remaining[idx..]),
+        None => (remaining, ""),
+    };
+    if name.is_empty() || name.contains([':', '?', '#']) {
+        return None;
+    }
+
+    if service == "s3express" {
+        if !name.ends_with(EXPRESS_ONEZONE_ACCESS_POINT_SUFFIX) {
+            return None;
+        }
+        return Some(ArnTarget {
+            bucket: name.to_string(),
+            rest,
+            region: Some(region),
+        });
+    }
+
+    let arn = &without_scheme[..without_scheme.len() - rest.len()];
+    Some(ArnTarget {
+        bucket: arn.to_string(),
+        rest,
+        region: None,
+    })
 }
 
 impl Display for S3Target {
@@ -462,6 +602,174 @@ mod tests {
                 "uri: {s3_uri}"
             );
         }
+    }
+
+    #[test]
+    fn s3_target_parse_access_point_arn() {
+        const ARN: &str = "arn:aws:s3:us-east-1:111111111111:accesspoint/my-ap";
+
+        for (suffix, expected_prefix) in [
+            ("", None),
+            ("/", None),
+            ("//", Some("/")),
+            ("/my_key", Some("my_key")),
+            ("/dir1/dir2/", Some("dir1/dir2/")),
+            ("/dir1/key?x#y", Some("dir1/key?x#y")),
+            ("/dir1\nfile", Some("dir1\nfile")),
+        ] {
+            let s3_uri = format!("s3://{ARN}{suffix}");
+            let target = S3Target::parse(&s3_uri).unwrap();
+            assert_eq!(target.bucket, ARN, "uri: {s3_uri}");
+            assert_eq!(target.prefix.as_deref(), expected_prefix, "uri: {s3_uri}");
+        }
+
+        // The target is displayed as it was given.
+        let s3_uri = format!("s3://{ARN}/dir1/key");
+        assert_eq!(S3Target::parse(&s3_uri).unwrap().to_string(), s3_uri);
+
+        // Multi-Region Access Point (no region) and other partitions.
+        for arn in [
+            "arn:aws:s3::111111111111:accesspoint/abcdefghijklm.mrap",
+            "arn:aws-cn:s3:cn-north-1:111111111111:accesspoint/my-ap",
+            "arn:aws-us-gov:s3:us-gov-west-1:111111111111:accesspoint/my-ap",
+        ] {
+            let target = S3Target::parse(&format!("s3://{arn}/key")).unwrap();
+            assert_eq!(target.bucket, arn);
+            assert_eq!(target.prefix.as_deref(), Some("key"));
+        }
+    }
+
+    #[test]
+    fn s3_target_parse_express_onezone_access_point_arn() {
+        const ARN: &str =
+            "arn:aws:s3express:us-east-1:111111111111:accesspoint/name--use1-az4--xa-s3";
+
+        for (suffix, expected_prefix) in [
+            ("", None),
+            ("/", None),
+            ("//", Some("/")),
+            ("/my_key", Some("my_key")),
+            ("/dir1/dir2/", Some("dir1/dir2/")),
+            ("/dir1/--xa-s3/key?x#y", Some("dir1/--xa-s3/key?x#y")),
+            ("/dir1\nfile", Some("dir1\nfile")),
+            ("/\n", Some("\n")),
+        ] {
+            let s3_uri = format!("s3://{ARN}{suffix}");
+            let target = S3Target::parse(&s3_uri).unwrap();
+            // The AWS SDK does not accept this ARN as a bucket name; the name is used instead.
+            assert_eq!(target.bucket, "name--use1-az4--xa-s3", "uri: {s3_uri}");
+            assert_eq!(target.prefix.as_deref(), expected_prefix, "uri: {s3_uri}");
+        }
+
+        let target = S3Target::parse(
+            "s3://arn:aws-cn:s3express:cn-north-1:111111111111:accesspoint/name--cnn1-az1--xa-s3/key",
+        )
+        .unwrap();
+        assert_eq!(target.bucket, "name--cnn1-az1--xa-s3");
+        assert_eq!(target.prefix.as_deref(), Some("key"));
+    }
+
+    #[test]
+    fn s3_target_parse_arn_passed_to_sdk_as_is() {
+        // The AWS SDK delimits the resource of an ARN by ':' or '/', and resolves S3 on Outposts
+        // and S3 Object Lambda access point ARNs.
+        for arn in [
+            "arn:aws:s3:us-west-2:111111111111:accesspoint:my-ap",
+            "arn:aws:s3::111111111111:accesspoint:abcdefghijklm.mrap",
+            "arn:aws:s3-object-lambda:us-west-2:111111111111:accesspoint/my-banner",
+            "arn:aws:s3-object-lambda:us-west-2:111111111111:accesspoint:my-banner",
+            "arn:aws:s3-outposts:us-east-1:111111111111:outpost/op-01234567890123456/accesspoint/my-ap",
+            "arn:aws:s3-outposts:us-east-1:111111111111:outpost:op-01234567890123456:accesspoint:my-ap",
+        ] {
+            for (suffix, prefix) in [
+                ("", None),
+                ("/", None),
+                ("/logs/", Some("logs/")),
+                ("/a:b/c?d#e", Some("a:b/c?d#e")),
+                ("//key", Some("/key")),
+            ] {
+                let s3_uri = format!("s3://{arn}{suffix}");
+                let target = S3Target::parse(&s3_uri).unwrap();
+                assert_eq!(target.bucket, arn, "uri: {s3_uri}");
+                assert_eq!(target.prefix.as_deref(), prefix, "uri: {s3_uri}");
+            }
+            assert_eq!(parse_arn_target(arn).unwrap().unwrap().region, None);
+        }
+    }
+
+    #[test]
+    fn parse_arn_target_express_onezone_region() {
+        for arn in [
+            "arn:aws:s3express:us-west-2:111111111111:accesspoint/name--usw2-az1--xa-s3",
+            "arn:aws:s3express:us-west-2:111111111111:accesspoint:name--usw2-az1--xa-s3",
+        ] {
+            let target = format!("{arn}/dir/key");
+            assert_eq!(
+                parse_arn_target(&target),
+                Some(Ok(ArnTarget {
+                    bucket: "name--usw2-az1--xa-s3".to_string(),
+                    rest: "/dir/key",
+                    region: Some("us-west-2"),
+                }))
+            );
+        }
+        assert_eq!(parse_arn_target("name--usw2-az1--xa-s3/key"), None);
+    }
+
+    #[test]
+    fn s3_target_parse_rejects_unsupported_arn() {
+        for s3_uri in [
+            "s3://arn:aws",
+            "s3://arn:",
+            "s3://arn:aws:s3:us-east-1:111111111111:accesspoint",
+            "s3://arn:aws:s3:us-east-1:111111111111:accesspoint/",
+            "s3://arn:aws:s3:us-east-1:111111111111:accesspoint//key",
+            "s3://arn:aws:s3:us-east-1:111111111111:accesspoint/my-ap?x",
+            "s3://arn:aws:s3:us-east-1:111111111111:accesspoint/my-ap#x/key",
+            "s3://arn:aws:s3:us-east-1::accesspoint/my-ap",
+            "s3://arn:aws:s3:us-east-1:account:accesspoint/my-ap",
+            "s3://arn:aws:s3:US-EAST-1:111111111111:accesspoint/my-ap",
+            "s3://arn:gcp:s3:us-east-1:111111111111:accesspoint/my-ap",
+            "s3://arn:aws:s3:::my-bucket",
+            "s3://arn:aws:s3:::my-bucket/key",
+            "s3://arn:aws:s3:us-east-1:111111111111:bucket/my-ap",
+            "s3://arn:aws:s3:us-east-1:111111111111:extra:accesspoint/my-ap",
+            "s3://arn:aws:s3:us-east-1:111111111111:accesspoint:my-ap:extra/key",
+            "s3://arn:aws:s3:us-east-1:111111111111:accesspoint:",
+            "s3://arn:aws:s3-outposts:us-east-1:111111111111:outpost/op-1/bucket/my-bucket",
+            "s3://arn:aws:s3-outposts:us-east-1:111111111111:outpost/op-1/accesspoint",
+            "s3://arn:aws:s3-outposts:us-east-1:111111111111:outpost//accesspoint/my-ap",
+            "s3://arn:aws:s3-outposts:us-east-1:111111111111:accesspoint/my-ap",
+            "s3://arn:aws:s3-outposts::111111111111:outpost/op-1/accesspoint/my-ap",
+            "s3://arn:aws:s3-object-lambda::111111111111:accesspoint/my-ap",
+            "s3://arn:aws:s3-object-lambda:us-east-1:111111111111:bucket/my-ap",
+            "s3://arn:aws:lambda:us-east-1:111111111111:accesspoint/my-ap",
+            // Not an access point for directory buckets (the name does not end with "--xa-s3").
+            "s3://arn:aws:s3express:us-east-1:111111111111:accesspoint/name",
+            "s3://arn:aws:s3express:us-east-1:111111111111:accesspoint/name--use1-az4--x-s3",
+            "s3://arn:aws:s3express:us-east-1:111111111111:bucket/name--use1-az4--xa-s3",
+            "s3://arn:aws:s3express::111111111111:accesspoint/name--use1-az4--xa-s3",
+        ] {
+            let error = S3Target::parse(s3_uri).unwrap_err();
+            assert!(
+                matches!(error, error::S3lsError::InvalidUri(_)),
+                "uri: {s3_uri}"
+            );
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "Invalid URI: Unsupported ARN (only access point ARNs are supported): {s3_uri}"
+                ),
+                "uri: {s3_uri}"
+            );
+        }
+
+        // A bucket name that merely starts with "arn" is not an ARN.
+        assert_eq!(S3Target::parse("s3://arn/key").unwrap().bucket, "arn");
+        assert_eq!(
+            S3Target::parse("s3://arn-bucket").unwrap().bucket,
+            "arn-bucket"
+        );
     }
 
     #[test]
