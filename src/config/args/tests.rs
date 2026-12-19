@@ -1231,6 +1231,69 @@ fn check_s3_target_accepts_question_mark_or_hash_after_slash() {
 }
 
 #[test]
+fn check_s3_target_accepts_access_point_arn() {
+    for target in [
+        "s3://arn:aws:s3:us-east-1:111111111111:accesspoint/my-ap",
+        "s3://arn:aws:s3:us-east-1:111111111111:accesspoint/my-ap/",
+        "s3://arn:aws:s3:us-east-1:111111111111:accesspoint/my-ap/dir/?key#",
+        "s3://arn:aws:s3::111111111111:accesspoint/abcdefghijklm.mrap/key",
+        "s3://arn:aws:s3express:us-east-1:111111111111:accesspoint/name--use1-az4--xa-s3",
+        "s3://arn:aws:s3express:us-east-1:111111111111:accesspoint/name--use1-az4--xa-s3/key",
+    ] {
+        assert_eq!(check_s3_target(target).unwrap(), target, "target: {target}");
+    }
+}
+
+#[test]
+fn check_s3_target_rejects_unsupported_arn() {
+    for target in [
+        "s3://arn:aws",
+        "s3://arn:aws:s3:::my-bucket",
+        "s3://arn:aws:s3:us-east-1:111111111111:accesspoint",
+        "s3://arn:aws:s3:us-east-1:111111111111:accesspoint/my-ap?x",
+        "s3://arn:aws:s3express:us-east-1:111111111111:accesspoint/name",
+        "s3://arn:aws:s3express:us-east-1:111111111111:accesspoint/name--use1-az4--x-s3",
+        "s3://arn:aws:s3express:us-east-1:111111111111:bucket/name--use1-az4--xa-s3",
+    ] {
+        assert_eq!(
+            check_s3_target(target).unwrap_err(),
+            ERROR_MESSAGE_UNSUPPORTED_ARN,
+            "target: {target}"
+        );
+        assert!(
+            parse_from_args(args(&[target])).is_err(),
+            "target: {target}"
+        );
+    }
+}
+
+#[test]
+fn config_target_access_point_arn() {
+    let config = Config::try_from(
+        parse_from_args(args(&[
+            "s3://arn:aws:s3:us-east-1:111111111111:accesspoint/my-ap/dir/",
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        config.target.bucket,
+        "arn:aws:s3:us-east-1:111111111111:accesspoint/my-ap"
+    );
+    assert_eq!(config.target.prefix.as_deref(), Some("dir/"));
+
+    let config = Config::try_from(
+        parse_from_args(args(&[
+            "s3://arn:aws:s3express:us-east-1:111111111111:accesspoint/name--use1-az4--xa-s3/dir/",
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(config.target.bucket, "name--use1-az4--xa-s3");
+    assert_eq!(config.target.prefix.as_deref(), Some("dir/"));
+}
+
+#[test]
 fn check_s3_target_invalid_scheme_keeps_generic_message() {
     // A target that is not an S3 path is reported as such, even if it contains '?' or '#'.
     for target in ["mybucket?old", "s3://", "s3:/mybucket#old", "?", "#"] {
@@ -1380,6 +1443,31 @@ proptest! {
             crate::types::S3Target::parse(&target).is_ok(),
             "target: {}", target
         );
+    }
+
+    #[test]
+    fn proptest_target_arn_value_parser_agrees_with_s3_target_parse(
+        partition in "(aws|aws-cn|gcp)",
+        service in "(s3|s3express|s3-outposts)",
+        region in "(|us-east-1)",
+        account in "(|111111111111|abc)",
+        resource in "(:accesspoint|:bucket|)",
+        rest in "[/?#a-z-]{0,12}(--xa-s3|--x-s3)?[/?#a-z]{0,6}",
+    ) {
+        // The CLI value parser and S3Target::parse() must accept exactly the same ARN targets.
+        let target = format!("s3://arn:{partition}:{service}:{region}:{account}{resource}{rest}");
+        let parsed = crate::types::S3Target::parse(&target);
+        prop_assert_eq!(check_s3_target(&target).is_ok(), parsed.is_ok(), "target: {}", target);
+        if let Ok(parsed) = parsed {
+            // Nothing of the given target is lost: the access point name and the prefix are kept.
+            let prefix = parsed.prefix.as_deref().unwrap_or("");
+            let name = parsed.bucket.rsplit('/').next().unwrap();
+            prop_assert!(
+                target.ends_with(&format!("accesspoint/{name}/{prefix}"))
+                    || (prefix.is_empty() && target.ends_with(&format!("accesspoint/{name}"))),
+                "target: {}", target
+            );
+        }
     }
 
     #[test]

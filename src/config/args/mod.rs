@@ -33,6 +33,8 @@ const ERROR_MESSAGE_INVALID_TARGET: &str =
 
 const ERROR_MESSAGE_QUERY_OR_FRAGMENT_AFTER_BUCKET: &str = "'?' or '#' directly after the bucket name is not allowed (e.g. use s3://bucket/?prefix for a prefix that starts with '?')";
 
+const ERROR_MESSAGE_UNSUPPORTED_ARN: &str = "unsupported ARN: only access point ARNs are supported (e.g. s3://arn:aws:s3:us-east-1:111111111111:accesspoint/name[/prefix] or s3://arn:aws:s3express:us-east-1:111111111111:accesspoint/name--use1-az4--xa-s3[/prefix])";
+
 fn check_s3_target(s: &str) -> Result<String, String> {
     if s.is_empty() {
         return Ok(s.to_string());
@@ -42,6 +44,14 @@ fn check_s3_target(s: &str) -> Result<String, String> {
         Some(rest) if !rest.is_empty() => rest,
         _ => return Err(ERROR_MESSAGE_INVALID_TARGET.to_string()),
     };
+
+    // An access point ARN contains '/' ("...:accesspoint/<name>"), so it is checked separately.
+    if let Some(result) = crate::types::split_access_point_arn(bucket_and_prefix) {
+        return match result {
+            Ok(_) => Ok(s.to_string()),
+            Err(()) => Err(ERROR_MESSAGE_UNSUPPORTED_ARN.to_string()),
+        };
+    }
 
     // '?' and '#' are part of the prefix only after the '/' that ends the bucket name.
     // e.g. "s3://bucket?x": '?' or '#' directly after the bucket name is not a prefix.

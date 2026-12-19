@@ -301,6 +301,9 @@ impl<F: PageFetcher + Clone + 'static> ListingEngine<F> {
     /// Returns true if the bucket is an Express One Zone bucket.
     fn is_express_onezone_storage(&self) -> bool {
         self.bucket.ends_with(EXPRESS_ONEZONE_STORAGE_SUFFIX)
+            || self
+                .bucket
+                .ends_with(crate::types::EXPRESS_ONEZONE_ACCESS_POINT_SUFFIX)
     }
 
     /// Acquire a rate limiter token before making an S3 API call.
@@ -1487,6 +1490,65 @@ mod tests {
             .unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].key(), "prefix/express.txt");
+    }
+
+    // 4b. dispatch_uses_sequential_for_express_one_zone_access_point
+    #[tokio::test]
+    async fn dispatch_uses_sequential_for_express_one_zone_access_point() {
+        // An access point for directory buckets ends with --xa-s3, allow_express=false => sequential.
+        // The fetcher only answers a request without a delimiter (sequential recursive listing).
+        let fetcher = MockPageFetcher::from_pages(
+            Some("prefix/"),
+            None,
+            vec![ListPage {
+                objects: vec![make_entry("prefix/express.txt")],
+                sub_prefixes: vec![],
+                is_truncated: false,
+                continuation_token: None,
+                key_marker: None,
+                version_id_marker: None,
+            }],
+        );
+        let engine = make_engine(
+            fetcher,
+            "my-ap--use1-az4--xa-s3",
+            Some("prefix/"),
+            None,
+            4,
+            3,
+            false,
+        );
+        assert!(engine.is_express_onezone_storage());
+        let entries = collect_entries(&engine, ListingMode::Objects, 1000)
+            .await
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].key(), "prefix/express.txt");
+    }
+
+    #[test]
+    fn is_express_onezone_storage_test() {
+        for (bucket, expected) in [
+            ("bucket--x-s3", true),
+            ("bucket--xa-s3", true),
+            ("bucket-x-s3", false),
+            ("bucket--x-s3s", false),
+            ("bucket-xa-s3", false),
+            ("bucket--xa-s3s", false),
+            ("bucket", false),
+            ("arn:aws:s3:us-east-1:111111111111:accesspoint/my-ap", false),
+        ] {
+            let engine = make_engine(
+                MockPageFetcher::from_pages(None, None, vec![]),
+                bucket,
+                None,
+                None,
+                4,
+                3,
+                false,
+            );
+            assert_eq!(engine.is_express_onezone_storage(), expected, "{bucket}");
+        }
     }
 
     // 5. dispatch_uses_parallel_for_express_one_zone_when_allowed
