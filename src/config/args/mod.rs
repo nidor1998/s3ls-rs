@@ -45,8 +45,8 @@ fn check_s3_target(s: &str) -> Result<String, String> {
         _ => return Err(ERROR_MESSAGE_INVALID_TARGET.to_string()),
     };
 
-    // An access point ARN contains '/' ("...:accesspoint/<name>"), so it is checked separately.
-    if let Some(result) = crate::types::split_access_point_arn(bucket_and_prefix) {
+    // An access point ARN may contain '/' ("...:accesspoint/<name>"), so it is checked separately.
+    if let Some(result) = crate::types::parse_arn_target(bucket_and_prefix) {
         return match result {
             Ok(_) => Ok(s.to_string()),
             Err(()) => Err(ERROR_MESSAGE_UNSUPPORTED_ARN.to_string()),
@@ -640,7 +640,24 @@ impl CLIArgs {
         })
     }
 
-    fn build_client_config(&self) -> Option<crate::config::ClientConfig> {
+    /// The region of the target, when it is given as an ARN that is not passed to the AWS SDK
+    /// (an access point for directory buckets).
+    fn target_arn_region(&self) -> Option<&str> {
+        let without_scheme = self.target.strip_prefix("s3://")?;
+        crate::types::parse_arn_target(without_scheme)?.ok()?.region
+    }
+
+    /// The region for the client: `--target-region`, or else the region of the target ARN.
+    fn resolve_target_region(&self) -> Result<Option<String>, String> {
+        match (self.target_region.as_deref(), self.target_arn_region()) {
+            (Some(target_region), Some(arn_region)) if target_region != arn_region => Err(format!(
+                "--target-region '{target_region}' does not match the region '{arn_region}' of the access point ARN"
+            )),
+            (target_region, arn_region) => Ok(target_region.or(arn_region).map(str::to_string)),
+        }
+    }
+
+    fn build_client_config(&self, region: Option<String>) -> Option<crate::config::ClientConfig> {
         let credential = if self.target_no_sign_request {
             crate::types::S3Credentials::NoSign
         } else if let Some(ref profile) = self.target_profile {
@@ -663,7 +680,7 @@ impl CLIArgs {
                 aws_shared_credentials_file: self.aws_shared_credentials_file.clone(),
             },
             credential,
-            region: self.target_region.clone(),
+            region,
             endpoint_url: self.target_endpoint_url.clone(),
             force_path_style: self.target_force_path_style,
             accelerate: self.target_accelerate,
@@ -715,7 +732,7 @@ impl TryFrom<CLIArgs> for crate::config::Config {
 
         let target = args.parse_target()?;
         let filter_config = args.build_filter_config()?;
-        let target_client_config = args.build_client_config();
+        let target_client_config = args.build_client_config(args.resolve_target_region()?);
         let tracing_config = args.build_tracing_config();
 
         let is_bucket_listing = target.bucket.is_empty();

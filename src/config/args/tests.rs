@@ -1239,6 +1239,12 @@ fn check_s3_target_accepts_access_point_arn() {
         "s3://arn:aws:s3::111111111111:accesspoint/abcdefghijklm.mrap/key",
         "s3://arn:aws:s3express:us-east-1:111111111111:accesspoint/name--use1-az4--xa-s3",
         "s3://arn:aws:s3express:us-east-1:111111111111:accesspoint/name--use1-az4--xa-s3/key",
+        "s3://arn:aws:s3express:us-east-1:111111111111:accesspoint:name--use1-az4--xa-s3/key",
+        "s3://arn:aws:s3:us-west-2:111111111111:accesspoint:my-ap/logs/",
+        "s3://arn:aws:s3-object-lambda:us-west-2:111111111111:accesspoint:my-banner/",
+        "s3://arn:aws:s3-object-lambda:us-west-2:111111111111:accesspoint/my-banner",
+        "s3://arn:aws:s3-outposts:us-east-1:111111111111:outpost:op-01234567890123456:accesspoint:my-ap/",
+        "s3://arn:aws:s3-outposts:us-east-1:111111111111:outpost/op-01234567890123456/accesspoint/my-ap/key",
     ] {
         assert_eq!(check_s3_target(target).unwrap(), target, "target: {target}");
     }
@@ -1254,6 +1260,8 @@ fn check_s3_target_rejects_unsupported_arn() {
         "s3://arn:aws:s3express:us-east-1:111111111111:accesspoint/name",
         "s3://arn:aws:s3express:us-east-1:111111111111:accesspoint/name--use1-az4--x-s3",
         "s3://arn:aws:s3express:us-east-1:111111111111:bucket/name--use1-az4--xa-s3",
+        "s3://arn:aws:s3-outposts:us-east-1:111111111111:outpost/op-1/bucket/my-bucket",
+        "s3://arn:aws:s3-object-lambda::111111111111:accesspoint/my-ap",
     ] {
         assert_eq!(
             check_s3_target(target).unwrap_err(),
@@ -1291,6 +1299,48 @@ fn config_target_access_point_arn() {
     .unwrap();
     assert_eq!(config.target.bucket, "name--use1-az4--xa-s3");
     assert_eq!(config.target.prefix.as_deref(), Some("dir/"));
+}
+
+#[test]
+fn config_target_arn_region() {
+    const EXPRESS_ARN: &str =
+        "s3://arn:aws:s3express:us-west-2:111111111111:accesspoint/name--usw2-az1--xa-s3/dir/";
+    let region = |arguments: &[&str]| {
+        build_config_from_args(args(arguments))
+            .map(|config| config.target_client_config.unwrap().region)
+    };
+
+    // The region of an access point ARN for directory buckets is used for the client.
+    assert_eq!(
+        region(&[EXPRESS_ARN]).unwrap().as_deref(),
+        Some("us-west-2")
+    );
+    assert_eq!(
+        region(&[EXPRESS_ARN, "--target-region", "us-west-2"])
+            .unwrap()
+            .as_deref(),
+        Some("us-west-2")
+    );
+    assert_eq!(
+        region(&[EXPRESS_ARN, "--target-region", "us-east-1"]).unwrap_err(),
+        "--target-region 'us-east-1' does not match the region 'us-west-2' of the access point ARN"
+    );
+
+    // The AWS SDK resolves the region of any other access point ARN by itself.
+    for target in [
+        "s3://arn:aws:s3:us-west-2:111111111111:accesspoint/my-ap/",
+        "s3://name--usw2-az1--xa-s3/",
+        "s3://bucket",
+    ] {
+        assert_eq!(region(&[target]).unwrap(), None, "target: {target}");
+        assert_eq!(
+            region(&[target, "--target-region", "us-east-1"])
+                .unwrap()
+                .as_deref(),
+            Some("us-east-1"),
+            "target: {target}"
+        );
+    }
 }
 
 #[test]
@@ -1448,11 +1498,11 @@ proptest! {
     #[test]
     fn proptest_target_arn_value_parser_agrees_with_s3_target_parse(
         partition in "(aws|aws-cn|gcp)",
-        service in "(s3|s3express|s3-outposts)",
+        service in "(s3|s3express|s3-outposts|s3-object-lambda)",
         region in "(|us-east-1)",
         account in "(|111111111111|abc)",
-        resource in "(:accesspoint|:bucket|)",
-        rest in "[/?#a-z-]{0,12}(--xa-s3|--x-s3)?[/?#a-z]{0,6}",
+        resource in "(:accesspoint|:bucket|:outpost/op-1/accesspoint|:outpost:op-1:accesspoint|)",
+        rest in "[/:?#a-z-]{0,12}(--xa-s3|--x-s3)?[/?#a-z]{0,6}",
     ) {
         // The CLI value parser and S3Target::parse() must accept exactly the same ARN targets.
         let target = format!("s3://arn:{partition}:{service}:{region}:{account}{resource}{rest}");
@@ -1461,10 +1511,13 @@ proptest! {
         if let Ok(parsed) = parsed {
             // Nothing of the given target is lost: the access point name and the prefix are kept.
             let prefix = parsed.prefix.as_deref().unwrap_or("");
-            let name = parsed.bucket.rsplit('/').next().unwrap();
+            let name = parsed.bucket.rsplit(['/', ':']).next().unwrap();
             prop_assert!(
                 target.ends_with(&format!("accesspoint/{name}/{prefix}"))
-                    || (prefix.is_empty() && target.ends_with(&format!("accesspoint/{name}"))),
+                    || target.ends_with(&format!("accesspoint:{name}/{prefix}"))
+                    || (prefix.is_empty()
+                        && (target.ends_with(&format!("accesspoint/{name}"))
+                            || target.ends_with(&format!("accesspoint:{name}")))),
                 "target: {}", target
             );
         }

@@ -181,7 +181,7 @@ To enable parallel listing on Express One Zone buckets:
 s3ls --recursive --allow-parallel-listings-in-express-one-zone s3://my-bucket--usw2-az1--x-s3/
 ```
 
-An access point for directory buckets can be specified by its name or by its ARN. s3ls uses only the access point name of the ARN, so specify the region as usual (e.g. `--target-region`).
+An access point for directory buckets can be specified by its name or by its ARN. When it is specified by its ARN, s3ls uses the region of the ARN, so `--target-region` is not necessary (if it is specified, it must match the region of the ARN). When it is specified by its name, specify the region as usual.
 
 ```bash
 s3ls --recursive s3://my-access-point--usw2-az1--xa-s3/
@@ -198,6 +198,15 @@ s3ls --recursive s3://my-access-point-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-s3alias
 ```
 
 Access points for directory buckets are also supported. See [S3 Express One Zone support](#s3-express-one-zone-support).
+
+S3 Object Lambda access point ARNs and S3 on Outposts access point ARNs are passed to the AWS SDK as they are.
+
+```bash
+s3ls s3://arn:aws:s3-object-lambda:us-west-2:111111111111:accesspoint/my-object-lambda-access-point/
+s3ls s3://arn:aws:s3-outposts:us-west-2:111111111111:outpost/op-01234567890123456/accesspoint/my-access-point/
+```
+
+The resource of an ARN can be delimited by `/` or `:` (e.g. `accesspoint/my-access-point` or `accesspoint:my-access-point`).
 
 Other ARNs (e.g. a bucket ARN such as `s3://arn:aws:s3:::my-bucket`) are rejected as an invalid target.
 
