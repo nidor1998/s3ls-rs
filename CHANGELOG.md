@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parallel as a general purpose bucket.
 - Path-style addressing is now also enabled by `s3.addressing_style = path` in the AWS config file, as the AWS CLI
   does, so `--target-force-path-style` is no longer needed with such a profile. The setting is read from the profile
-  specified by `--target-profile`, otherwise from the profile the AWS SDK uses (`AWS_PROFILE` or `default`).
+  specified by `--target-profile`, otherwise from the profile the AWS SDK uses (`AWS_PROFILE` or `default`). It is
+  ignored with `--target-accelerate` and for a bucket given as an ARN, where path-style addressing cannot be used.
 
 ### Changed
 
@@ -43,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such as `endpoint_url` in the `[services ...]` section the profile refers to, were read from the default profile,
   so a profile for an S3-compatible storage did not work without `--target-endpoint-url`. The other SDK settings of
   the specified profile (e.g. `use_fips_endpoint`, `use_dualstack_endpoint`) now take effect as well.
+- Fixed the default location of the other file not being read when only one of `--aws-config-file` and
+  `--aws-shared-credentials-file` is specified with `--target-profile`. For example, with only
+  `--aws-shared-credentials-file`, the settings of the profile in `~/.aws/config` were ignored.
+- Bucket listing no longer sends `MaxBuckets` when the custom endpoint comes from `AWS_ENDPOINT_URL` /
+  `AWS_ENDPOINT_URL_S3` or `endpoint_url` in the profile, in the same way as with `--target-endpoint-url`. Some
+  S3-compatible storage does not support this parameter.
 
 ## [1.4.3] - 2026-12-06
 

@@ -189,8 +189,11 @@ pub async fn list_buckets(config: &Config) -> Result<()> {
 
     let client = client_config.create_client().await;
 
-    let mut entries =
-        fetch_bucket_entries(config, &client, client_config.endpoint_url.is_none()).await?;
+    // The endpoint the SDK loads by itself (`AWS_ENDPOINT_URL`/`AWS_ENDPOINT_URL_S3` or
+    // `endpoint_url` in the profile) is a custom endpoint as well as `--target-endpoint-url`.
+    let use_max_buckets = !client_config.has_custom_endpoint_url().await;
+
+    let mut entries = fetch_bucket_entries(config, &client, use_max_buckets).await?;
 
     sort_bucket_entries(&mut entries, config);
 
