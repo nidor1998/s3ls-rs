@@ -231,9 +231,11 @@ const AWS_DNS_SUFFIXES: &[&str] = &[
 /// or VPC interface endpoint.
 ///
 /// The host must be under the DNS suffix of an AWS partition and have an S3 label (`s3` or
-/// `s3-...`, as in `s3.us-east-1.amazonaws.com`, `s3-fips.us-east-1.amazonaws.com` or
-/// `vpce-1a2b3c4d.s3.us-east-1.vpce.amazonaws.com`). The other AWS hosts, such as an EC2
-/// instance or a load balancer in front of S3-compatible storage, are not Amazon S3.
+/// `s3-...`) followed only by `dualstack`, `vpce` or a region, as in `s3.us-east-1.amazonaws.com`,
+/// `s3-fips.dualstack.us-east-1.amazonaws.com`, `s3-us-west-2.amazonaws.com` or
+/// `vpce-1a2b3c4d.s3.us-east-1.vpce.amazonaws.com`. The other AWS hosts, such as an EC2
+/// instance or a load balancer in front of S3-compatible storage, are not Amazon S3. A load
+/// balancer named `s3-...` is rejected by the `elb` label that follows its name.
 fn is_amazon_s3_endpoint_url(endpoint_url: &str) -> bool {
     let Some(host) = url::Url::parse(endpoint_url)
         .ok()
@@ -243,15 +245,33 @@ fn is_amazon_s3_endpoint_url(endpoint_url: &str) -> bool {
     };
     let host = host.trim_end_matches('.');
 
-    let under_aws_dns_suffix = AWS_DNS_SUFFIXES.iter().any(|suffix| {
+    AWS_DNS_SUFFIXES.iter().any(|suffix| {
         host.strip_suffix(suffix)
-            .is_some_and(|rest| rest.ends_with('.'))
-    });
-    let has_s3_label = host
-        .split('.')
-        .any(|label| label == "s3" || label.starts_with("s3-"));
+            .and_then(|rest| rest.strip_suffix('.'))
+            .is_some_and(has_s3_service_labels)
+    })
+}
 
-    under_aws_dns_suffix && has_s3_label
+/// Returns true if the labels in front of the AWS DNS suffix (e.g. `s3.us-east-1`) have an S3
+/// label followed only by `dualstack`, `vpce` or a region.
+fn has_s3_service_labels(labels: &str) -> bool {
+    let labels: Vec<&str> = labels.split('.').collect();
+    labels.iter().enumerate().any(|(i, label)| {
+        (*label == "s3" || label.starts_with("s3-"))
+            && labels[i + 1..]
+                .iter()
+                .all(|label| matches!(*label, "dualstack" | "vpce") || is_region_label(label))
+    })
+}
+
+/// Returns true if the label has the form of an AWS region, e.g. `us-east-1` or `us-gov-west-1`.
+fn is_region_label(label: &str) -> bool {
+    label.rsplit_once('-').is_some_and(|(name, number)| {
+        !name.is_empty()
+            && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+            && !number.is_empty()
+            && number.bytes().all(|b| b.is_ascii_digit())
+    })
 }
 
 /// Fetch the buckets selected by `config`: directory buckets (filtered
@@ -1243,6 +1263,12 @@ mod endpoint_tests {
             // Other AWS hosts, e.g. S3-compatible storage on EC2 or behind a load balancer.
             "http://ec2-203-0-113-25.compute-1.amazonaws.com:9000",
             "https://my-lb-1234567890.us-east-1.elb.amazonaws.com",
+            // A load balancer named `s3-...`: its DNS name begins with its name.
+            "https://s3-minio-1234567890.us-east-1.elb.amazonaws.com",
+            "https://s3-minio-1234567890abcdef.elb.us-east-1.amazonaws.com",
+            "https://s3-minio-1234567890.cn-north-1.elb.amazonaws.com.cn",
+            // Another AWS resource named `s3`.
+            "https://s3.abcdefghijkl.us-east-1.rds.amazonaws.com",
             // An S3 label outside the AWS DNS suffixes.
             "https://s3.amazonaws.com.example.com",
             "https://s3.notamazonaws.com",
