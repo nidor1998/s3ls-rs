@@ -14,17 +14,23 @@ use std::time::Duration;
 use tracing::debug;
 
 impl ClientConfig {
-    /// Returns true if the S3 client built from this config uses a custom endpoint URL.
-    ///
-    /// Besides `endpoint_url` of this config, this covers the endpoints the SDK loads by itself:
-    /// `AWS_ENDPOINT_URL`/`AWS_ENDPOINT_URL_S3` and `endpoint_url` in the profile.
-    pub async fn has_custom_endpoint_url(&self) -> bool {
-        resolve_endpoint_url(&self.load_sdk_config().await).is_some()
-    }
-
     /// Create a fully-configured S3 [`Client`] from this configuration.
     pub async fn create_client(&self) -> Client {
-        self.build_client(None).await
+        let sdk_config = self.load_sdk_config().await;
+        self.build_client(&sdk_config, None).await
+    }
+
+    /// Creates the S3 client like `create_client()` and returns it with the custom endpoint URL
+    /// it uses, if any.
+    ///
+    /// Besides `endpoint_url` of this config, the custom endpoint URL covers the endpoints the
+    /// SDK loads by itself: `AWS_ENDPOINT_URL`/`AWS_ENDPOINT_URL_S3` and `endpoint_url` in the
+    /// profile. Both come from one load of the SDK config, so the endpoint URL is always the one
+    /// the client uses.
+    pub(crate) async fn create_client_with_endpoint_url(&self) -> (Client, Option<String>) {
+        let sdk_config = self.load_sdk_config().await;
+        let endpoint_url = resolve_endpoint_url(&sdk_config);
+        (self.build_client(&sdk_config, None).await, endpoint_url)
     }
 
     /// Creates the S3 client used for `bucket`.
@@ -32,13 +38,12 @@ impl ClientConfig {
     /// Unlike `create_client()`, `s3.addressing_style = path` in the profile is not applied to
     /// a bucket given as an ARN, which the SDK rejects with path-style addressing.
     pub(crate) async fn create_client_for_bucket(&self, bucket: &str) -> Client {
-        self.build_client(Some(bucket)).await
+        let sdk_config = self.load_sdk_config().await;
+        self.build_client(&sdk_config, Some(bucket)).await
     }
 
-    async fn build_client(&self, bucket: Option<&str>) -> Client {
-        let sdk_config = self.load_sdk_config().await;
-
-        let mut s3_config_builder = aws_sdk_s3::config::Builder::from(&sdk_config)
+    async fn build_client(&self, sdk_config: &SdkConfig, bucket: Option<&str>) -> Client {
+        let mut s3_config_builder = aws_sdk_s3::config::Builder::from(sdk_config)
             .force_path_style(self.resolve_force_path_style(bucket).await)
             .accelerate(self.accelerate)
             .request_checksum_calculation(self.request_checksum_calculation);
@@ -635,7 +640,6 @@ mod tests {
             resolve_endpoint_url(&sdk_config),
             Some("https://services.endpoint.local".to_string())
         );
-        assert!(config.has_custom_endpoint_url().await);
     }
 
     #[tokio::test]
@@ -649,7 +653,6 @@ mod tests {
             resolve_endpoint_url(&sdk_config),
             Some("http://localhost:9000".to_string())
         );
-        assert!(config.has_custom_endpoint_url().await);
     }
 
     #[tokio::test]
@@ -748,12 +751,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn has_custom_endpoint_url_with_endpoint_url_option() {
+    async fn create_client_with_endpoint_url_returns_endpoint_url_option() {
         let mut config = default_client_config();
         config.region = Some("us-east-1".to_string());
         config.endpoint_url = Some("http://localhost:9000".to_string());
 
-        assert!(config.has_custom_endpoint_url().await);
+        let (_client, endpoint_url) = config.create_client_with_endpoint_url().await;
+
+        assert_eq!(endpoint_url, Some("http://localhost:9000".to_string()));
+    }
+
+    #[tokio::test]
+    async fn create_client_with_endpoint_url_returns_profile_endpoint_url() {
+        // The endpoint URL comes from the same SDK config load as the client, so the profile
+        // endpoint is returned (unless the host sets `AWS_ENDPOINT_URL`/`AWS_ENDPOINT_URL_S3`,
+        // which the SDK prefers and which is returned then).
+        let config = create_client_config_with_profile("with_services");
+
+        let (_client, endpoint_url) = config.create_client_with_endpoint_url().await;
+
+        assert!(endpoint_url.is_some());
     }
 
     #[test]

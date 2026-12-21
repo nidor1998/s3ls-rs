@@ -50,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bucket listing no longer sends `MaxBuckets` when the custom endpoint comes from `AWS_ENDPOINT_URL` /
   `AWS_ENDPOINT_URL_S3` or `endpoint_url` in the profile, in the same way as with `--target-endpoint-url`. Some
   S3-compatible storage does not support this parameter.
+- Bucket listing now sends `MaxBuckets` when the custom endpoint is served by Amazon S3 (e.g. a VPC interface
+  endpoint `https://vpce-....s3.us-east-1.vpce.amazonaws.com` or a FIPS endpoint), whether it comes from
+  `--target-endpoint-url`, `AWS_ENDPOINT_URL` / `AWS_ENDPOINT_URL_S3` or the profile. Previously, the bucket region and
+  ARN were missing from the output with such an endpoint, and the listing failed for an account with a general
+  purpose bucket quota above 10,000, for which Amazon S3 rejects unpaginated `ListBuckets` requests.
 
 ## [1.4.3] - 2026-12-06
 

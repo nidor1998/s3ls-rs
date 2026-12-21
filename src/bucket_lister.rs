@@ -187,11 +187,17 @@ pub async fn list_buckets(config: &Config) -> Result<()> {
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("No client configuration provided"))?;
 
-    let client = client_config.create_client().await;
+    // The custom endpoint URL covers `--target-endpoint-url` as well as the endpoint the SDK
+    // loads by itself (`AWS_ENDPOINT_URL`/`AWS_ENDPOINT_URL_S3` or `endpoint_url` in the
+    // profile).
+    let (client, custom_endpoint_url) = client_config.create_client_with_endpoint_url().await;
 
-    // The endpoint the SDK loads by itself (`AWS_ENDPOINT_URL`/`AWS_ENDPOINT_URL_S3` or
-    // `endpoint_url` in the profile) is a custom endpoint as well as `--target-endpoint-url`.
-    let use_max_buckets = !client_config.has_custom_endpoint_url().await;
+    // Some S3-compatible storage does not support `MaxBuckets`, so it is omitted for a custom
+    // endpoint, unless the endpoint is served by Amazon S3 (e.g. a VPC interface or FIPS
+    // endpoint), which rejects unpaginated requests for accounts with a bucket quota above 10,000.
+    let use_max_buckets = custom_endpoint_url
+        .as_deref()
+        .is_none_or(is_amazon_s3_endpoint_url);
 
     let mut entries = fetch_bucket_entries(config, &client, use_max_buckets).await?;
 
@@ -200,6 +206,52 @@ pub async fn list_buckets(config: &Config) -> Result<()> {
     let stdout = std::io::stdout();
     let mut writer = std::io::BufWriter::new(stdout.lock());
     write_bucket_entries(&mut writer, &entries, config)
+}
+
+/// DNS suffixes of the AWS partitions (`dnsSuffix` and `dualStackDnsSuffix` in the partition
+/// metadata of the SDK).
+const AWS_DNS_SUFFIXES: &[&str] = &[
+    "amazonaws.com",
+    "amazonaws.com.cn",
+    "amazonaws.eu",
+    "c2s.ic.gov",
+    "sc2s.sgov.gov",
+    "cloud.adc-e.uk",
+    "csp.hci.ic.gov",
+    "api.aws",
+    "api.amazonwebservices.com.cn",
+    "api.amazonwebservices.eu",
+    "api.aws.ic.gov",
+    "api.aws.scloud",
+    "api.cloud-aws.adc-e.uk",
+    "api.aws.hci.ic.gov",
+];
+
+/// Returns true if the endpoint URL is served by Amazon S3, e.g. a regional, FIPS, dual-stack
+/// or VPC interface endpoint.
+///
+/// The host must be under the DNS suffix of an AWS partition and have an S3 label (`s3` or
+/// `s3-...`, as in `s3.us-east-1.amazonaws.com`, `s3-fips.us-east-1.amazonaws.com` or
+/// `vpce-1a2b3c4d.s3.us-east-1.vpce.amazonaws.com`). The other AWS hosts, such as an EC2
+/// instance or a load balancer in front of S3-compatible storage, are not Amazon S3.
+fn is_amazon_s3_endpoint_url(endpoint_url: &str) -> bool {
+    let Some(host) = url::Url::parse(endpoint_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+    else {
+        return false;
+    };
+    let host = host.trim_end_matches('.');
+
+    let under_aws_dns_suffix = AWS_DNS_SUFFIXES.iter().any(|suffix| {
+        host.strip_suffix(suffix)
+            .is_some_and(|rest| rest.ends_with('.'))
+    });
+    let has_s3_label = host
+        .split('.')
+        .any(|label| label == "s3" || label.starts_with("s3-"));
+
+    under_aws_dns_suffix && has_s3_label
 }
 
 /// Fetch the buckets selected by `config`: directory buckets (filtered
@@ -339,8 +391,8 @@ async fn list_general_buckets(
         let mut req = client.list_buckets();
         // AWS S3 only populates BucketArn/BucketRegion in the response when
         // MaxBuckets or Prefix is set on the request. Skip MaxBuckets when a
-        // custom endpoint is configured, since some S3-compatible storage
-        // providers do not support this parameter.
+        // custom endpoint not served by Amazon S3 is configured, since some
+        // S3-compatible storage providers do not support this parameter.
         if use_max_buckets {
             req = req.max_buckets(1000);
         }
@@ -1149,5 +1201,56 @@ mod listing_tests {
 
         let output = write_to_string(&[named("a"), named("b")], &config);
         assert_eq!(output, "a\nb\n");
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+
+    #[test]
+    fn amazon_s3_endpoint_urls() {
+        for endpoint_url in [
+            "https://s3.amazonaws.com",
+            "https://s3.us-east-1.amazonaws.com",
+            "https://s3-fips.us-east-1.amazonaws.com",
+            "https://s3.dualstack.us-east-1.amazonaws.com",
+            "https://s3-fips.dualstack.us-gov-west-1.amazonaws.com",
+            "https://s3-us-west-2.amazonaws.com",
+            "https://s3-external-1.amazonaws.com",
+            "https://vpce-1a2b3c4d-5e6f.s3.us-east-1.vpce.amazonaws.com",
+            "https://bucket.vpce-1a2b3c4d-5e6f.s3.us-east-1.vpce.amazonaws.com",
+            "https://s3.cn-north-1.amazonaws.com.cn",
+            "https://s3.eusc-de-east-1.amazonaws.eu",
+            "https://s3.us-iso-east-1.c2s.ic.gov",
+            "https://S3.US-EAST-1.AMAZONAWS.COM",
+            "https://s3.us-east-1.amazonaws.com.",
+            "https://s3.us-east-1.amazonaws.com:443/",
+        ] {
+            assert!(is_amazon_s3_endpoint_url(endpoint_url), "{endpoint_url}");
+        }
+    }
+
+    #[test]
+    fn non_amazon_s3_endpoint_urls() {
+        for endpoint_url in [
+            "http://localhost:9000",
+            "http://127.0.0.1:9000",
+            "https://account-id.r2.cloudflarestorage.com",
+            "https://s3.wasabisys.com",
+            "https://nyc3.digitaloceanspaces.com",
+            "https://s3.us-west-000.backblazeb2.com",
+            // Other AWS hosts, e.g. S3-compatible storage on EC2 or behind a load balancer.
+            "http://ec2-203-0-113-25.compute-1.amazonaws.com:9000",
+            "https://my-lb-1234567890.us-east-1.elb.amazonaws.com",
+            // An S3 label outside the AWS DNS suffixes.
+            "https://s3.amazonaws.com.example.com",
+            "https://s3.notamazonaws.com",
+            // Not a URL.
+            "s3.us-east-1.amazonaws.com",
+            "",
+        ] {
+            assert!(!is_amazon_s3_endpoint_url(endpoint_url), "{endpoint_url}");
+        }
     }
 }
