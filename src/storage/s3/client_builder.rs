@@ -587,11 +587,33 @@ mod tests {
     }
 
     fn create_client_config_with_profile(profile_name: &str) -> ClientConfig {
+        // Both files are given, so that the default locations of the host are not read.
         let mut config = default_client_config();
         config.client_config_location.aws_config_file =
             Some("./test_data/test_config/config".into());
+        config.client_config_location.aws_shared_credentials_file =
+            Some("./test_data/test_config/credentials".into());
         config.credential = S3Credentials::Profile(profile_name.to_string());
         config
+    }
+
+    #[test]
+    fn resolve_endpoint_url_without_endpoint_url() {
+        let sdk_config = SdkConfig::builder().build();
+
+        assert_eq!(resolve_endpoint_url(&sdk_config), None);
+    }
+
+    #[test]
+    fn resolve_endpoint_url_with_endpoint_url() {
+        let sdk_config = SdkConfig::builder()
+            .endpoint_url("https://my.endpoint.local")
+            .build();
+
+        assert_eq!(
+            resolve_endpoint_url(&sdk_config),
+            Some("https://my.endpoint.local".to_string())
+        );
     }
 
     #[tokio::test]
