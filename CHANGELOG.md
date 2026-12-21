@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.5.0] - 2026-12-21
 
 ### Added
 
@@ -30,14 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   specified by `--target-profile`, otherwise from the profile the AWS SDK uses (`AWS_PROFILE` or `default`). It is
   ignored with `--target-accelerate` and for a bucket given as an ARN, where path-style addressing cannot be used.
 
-### Changed
-
-- [Breaking change] `--recursive`, `--max-depth`, `--sort`, `--reverse`, `--header`, `--json`, and `--tsv` no longer
-  read their values from the `RECURSIVE`, `MAX_DEPTH`, `SORT`, `REVERSE`, `HEADER`, `JSON`, and `TSV` environment
-  variables. These generic variable names could be set by a shell, a CI system, or another tool for an unrelated
-  purpose and unintentionally change what s3ls does (for example, `JSON=true` switched the output to NDJSON). These
-  options are now set only on the command line. All other options are still read from their environment variables.
-
 ### Fixed
 
 - Fixed `--target-profile` being used only for the credentials and the region. The other settings of the profile,
@@ -55,6 +47,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--target-endpoint-url`, `AWS_ENDPOINT_URL` / `AWS_ENDPOINT_URL_S3` or the profile. Previously, the bucket region and
   ARN were missing from the output with such an endpoint, and the listing failed for an account with a general
   purpose bucket quota above 10,000, for which Amazon S3 rejects unpaginated `ListBuckets` requests.
+
+### Security
+
+- Updated `serde_json` to `v1.0.157` to address
+  [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649). Deserializing a `RawValue` from a
+  `serde_json::Map` skipped JSON validation. s3ls does not use `RawValue`.
+- Updated `ecdsa` to `v0.17.1` to address
+  [RUSTSEC-2026-0675](https://rustsec.org/advisories/RUSTSEC-2026-0675) (since withdrawn); `ecdsa` 0.17.0 was yanked.
+  The defect affected only P-521 signatures over prehashes of 66 bytes or more. s3ls uses `ecdsa` only through the
+  AWS request signer for SigV4a, which uses P-256 and was not affected.
+
+### Changed
+
+- [Breaking change] `--recursive`, `--max-depth`, `--sort`, `--reverse`, `--header`, `--json`, and `--tsv` no longer
+  read their values from the `RECURSIVE`, `MAX_DEPTH`, `SORT`, `REVERSE`, `HEADER`, `JSON`, and `TSV` environment
+  variables. These generic variable names could be set by a shell, a CI system, or another tool for an unrelated
+  purpose and unintentionally change what s3ls does (for example, `JSON=true` switched the output to NDJSON). These
+  options are now set only on the command line. All other options are still read from their environment variables.
+- aws-sdk-s3 `v1.163.0 -> v1.166.0`
+- Updated other dependencies
 
 ## [1.4.3] - 2026-12-06
 
