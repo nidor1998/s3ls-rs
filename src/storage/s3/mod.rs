@@ -830,7 +830,7 @@ impl S3Storage {
         fetch_restore_status: bool,
         rate_limit_api: Option<u32>,
     ) -> Self {
-        let client = client_config.create_client().await;
+        let client = client_config.create_client_for_bucket(&bucket).await;
         let delimiter = if recursive {
             None
         } else {

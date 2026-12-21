@@ -300,6 +300,7 @@ The following flags are available for connecting to S3-compatible storage servic
 
 - Custom endpoints via `--target-endpoint-url` (MinIO, Wasabi, Cloudflare R2, etc.)
 - Path-style access via `--target-force-path-style`
+- `endpoint_url` and `s3.addressing_style = path` of the AWS CLI profile are honored as well
 - S3 Transfer Acceleration via `--target-accelerate`
 - Requester-pays via `--target-request-payer`
 - Anonymous (unsigned) requests via `--target-no-sign-request` for public buckets
@@ -1223,7 +1224,7 @@ s3ls --auto-complete-shell fish > ~/.config/fish/completions/s3ls.fish
 
 s3ls has unit tests, property-based tests (proptest), and end-to-end integration tests, all run exclusively against Amazon S3, and it is performance-tuned for Amazon S3. Since there is no official certification for S3-compatible storage, comprehensive testing across implementations is not possible.
 
-S3-compatible storage (MinIO, Cloudflare R2, Backblaze B2, Wasabi, Ceph RGW, DigitalOcean Spaces, IBM COS, and similar) is supported on a **best-effort basis**. Such services are generally usable via `--target-endpoint-url` (and `--target-force-path-style` when path-style addressing is required), but they are not part of the official test matrix, so behavior can differ between services and change between releases.
+S3-compatible storage (MinIO, Cloudflare R2, Backblaze B2, Wasabi, Ceph RGW, DigitalOcean Spaces, IBM COS, and similar) is supported on a **best-effort basis**. Such services are generally usable via `--target-endpoint-url` (and `--target-force-path-style` when path-style addressing is required; `endpoint_url` and `s3.addressing_style = path` of the AWS CLI profile are honored as well), but they are not part of the official test matrix, so behavior can differ between services and change between releases.
 
 This is a structural consequence of building on `aws-sdk-rust`, which is generated from AWS service models and assumes Amazon S3 semantics (endpoint resolution, signing variants, response schemas). Features that depend on AWS-specific behavior may be unavailable or behave differently against non-AWS endpoints — notably S3 Express One Zone directory buckets (`--list-express-one-zone-buckets`, `ListDirectoryBuckets`), `--show-bucket-arn`, `--show-restore-status`, the checksum columns (`--show-checksum-algorithm`, `--show-checksum-type`, including CRC64NVME), `--target-accelerate`, and `--target-request-payer`. Core listing of objects, versions, and buckets, together with the filtering, sorting, and output formats built on it, is the most likely to work as documented.
 
