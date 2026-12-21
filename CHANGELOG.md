@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Zone, in the same way as a directory bucket name ending with `--x-s3`: parallel listing is disabled by default
   (`--allow-parallel-listings-in-express-one-zone` enables it). Previously, such an access point was listed in
   parallel as a general purpose bucket.
+- Path-style addressing is now also enabled by `s3.addressing_style = path` in the AWS config file, as the AWS CLI
+  does, so `--target-force-path-style` is no longer needed with such a profile. The setting is read from the profile
+  specified by `--target-profile`, otherwise from the profile the AWS SDK uses (`AWS_PROFILE` or `default`).
 
 ### Changed
 
@@ -33,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variables. These generic variable names could be set by a shell, a CI system, or another tool for an unrelated
   purpose and unintentionally change what s3ls does (for example, `JSON=true` switched the output to NDJSON). These
   options are now set only on the command line. All other options are still read from their environment variables.
+
+### Fixed
+
+- Fixed `--target-profile` being used only for the credentials and the region. The other settings of the profile,
+  such as `endpoint_url` in the `[services ...]` section the profile refers to, were read from the default profile,
+  so a profile for an S3-compatible storage did not work without `--target-endpoint-url`. The other SDK settings of
+  the specified profile (e.g. `use_fips_endpoint`, `use_dualstack_endpoint`) now take effect as well.
 
 ## [1.4.3] - 2026-12-06
 

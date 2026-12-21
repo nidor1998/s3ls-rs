@@ -6,7 +6,9 @@ use aws_sdk_s3::Client;
 use aws_smithy_types::retry::RetryConfig;
 use aws_smithy_types::timeout::TimeoutConfig;
 use aws_types::SdkConfig;
+use aws_types::os_shim_internal::{Env, Fs};
 use aws_types::region::Region;
+use std::borrow::Cow;
 use std::time::Duration;
 use tracing::debug;
 
@@ -16,7 +18,7 @@ impl ClientConfig {
         let sdk_config = self.load_sdk_config().await;
 
         let mut s3_config_builder = aws_sdk_s3::config::Builder::from(&sdk_config)
-            .force_path_style(self.force_path_style)
+            .force_path_style(self.resolve_force_path_style().await)
             .accelerate(self.accelerate)
             .request_checksum_calculation(self.request_checksum_calculation);
 
@@ -25,6 +27,36 @@ impl ClientConfig {
         }
 
         Client::from_conf(s3_config_builder.build())
+    }
+
+    /// Returns true if path-style addressing is requested by `force_path_style` of this config
+    /// or by `s3.addressing_style = path` in the profile.
+    ///
+    /// The SDK does not read `addressing_style` by itself, so the profile the SDK config is
+    /// loaded from (the specified one, otherwise `AWS_PROFILE` or `default`) is read here.
+    async fn resolve_force_path_style(&self) -> bool {
+        if self.force_path_style {
+            return true;
+        }
+
+        let profile_name = match &self.credential {
+            S3Credentials::Profile(profile_name) => Some(Cow::Owned(profile_name.clone())),
+            _ => None,
+        };
+        let profile_files = self.build_profile_files().unwrap_or_default();
+
+        // An unreadable or invalid config file is reported by the SDK when it matters.
+        let Ok(profile_set) =
+            aws_config::profile::load(&Fs::real(), &Env::real(), &profile_files, profile_name)
+                .await
+        else {
+            return false;
+        };
+
+        profile_set
+            .get("s3")
+            .and_then(parse_s3_addressing_style)
+            .is_some_and(|addressing_style| addressing_style.eq_ignore_ascii_case("path"))
     }
 
     /// Load the AWS SDK config with region, credentials, retry, endpoint, and
@@ -48,6 +80,17 @@ impl ClientConfig {
         config_loader = config_loader
             .region(region_provider)
             .retry_config(retry_config);
+
+        // Select the profile for the whole SDK config, not only for the credentials and the
+        // region. Otherwise the remaining profile settings, such as `endpoint_url` in the
+        // `[services ...]` section the profile refers to, are read from the default profile.
+        if let S3Credentials::Profile(profile_name) = &self.credential {
+            config_loader = config_loader.profile_name(profile_name);
+
+            if let Some(profile_files) = self.build_profile_files() {
+                config_loader = config_loader.profile_files(profile_files);
+            }
+        }
 
         if let Some(ref endpoint_url) = self.endpoint_url {
             config_loader = config_loader.endpoint_url(endpoint_url);
@@ -191,11 +234,21 @@ impl ClientConfig {
     }
 }
 
+// Extracts `addressing_style` from the nested `s3` settings of a profile, which the SDK keeps
+// as raw `key = value` lines.
+fn parse_s3_addressing_style(s3_settings: &str) -> Option<&str> {
+    s3_settings.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "addressing_style").then(|| value.trim())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::{CLITimeoutConfig, RetryConfig as CliRetryConfig};
     use crate::types::ClientConfigLocation;
+    use aws_types::service_config::ServiceConfigKey;
 
     fn default_client_config() -> ClientConfig {
         ClientConfig {
@@ -453,6 +506,109 @@ mod tests {
         let _client = config.create_client().await;
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    // Resolves the endpoint URL in the same order as `aws_sdk_s3::config::Builder::from(&SdkConfig)`.
+    fn resolve_endpoint_url(sdk_config: &SdkConfig) -> Option<String> {
+        if sdk_config.get_origin("endpoint_url").is_client_config() {
+            return sdk_config.endpoint_url().map(str::to_string);
+        }
+
+        let service_config_key = ServiceConfigKey::builder()
+            .service_id("S3")
+            .env("AWS_ENDPOINT_URL")
+            .profile("endpoint_url")
+            .build()
+            .expect("all fields are set");
+
+        sdk_config
+            .service_config()
+            .and_then(|service_config| service_config.load_config(service_config_key))
+            .or_else(|| sdk_config.endpoint_url().map(str::to_string))
+    }
+
+    fn create_client_config_with_profile(profile_name: &str) -> ClientConfig {
+        let mut config = default_client_config();
+        config.client_config_location.aws_config_file =
+            Some("./test_data/test_config/config".into());
+        config.credential = S3Credentials::Profile(profile_name.to_string());
+        config
+    }
+
+    #[tokio::test]
+    async fn create_client_from_profile_with_services_endpoint_url() {
+        // `--target-profile` must select the profile for the whole SDK config, not only for
+        // the credentials and the region. Otherwise `endpoint_url` in the `[services ...]`
+        // section the profile refers to is ignored.
+        let config = create_client_config_with_profile("with_services");
+
+        let sdk_config = config.load_sdk_config().await;
+
+        assert_eq!(
+            resolve_endpoint_url(&sdk_config),
+            Some("https://services.endpoint.local".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn endpoint_url_option_takes_precedence_over_profile() {
+        let mut config = create_client_config_with_profile("with_services");
+        config.endpoint_url = Some("http://localhost:9000".to_string());
+
+        let sdk_config = config.load_sdk_config().await;
+
+        assert_eq!(
+            resolve_endpoint_url(&sdk_config),
+            Some("http://localhost:9000".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn force_path_style_from_profile_addressing_style() {
+        // `s3.addressing_style = path` in the profile is honored, as the AWS CLI does.
+        let config = create_client_config_with_profile("with_path_style");
+
+        assert!(config.resolve_force_path_style().await);
+    }
+
+    #[tokio::test]
+    async fn force_path_style_not_set_by_other_addressing_styles() {
+        // `virtual` (and `auto`) keep the SDK default.
+        let config = create_client_config_with_profile("with_virtual_style");
+        assert!(!config.resolve_force_path_style().await);
+
+        // No `s3` settings in the profile.
+        let config = create_client_config_with_profile("aws");
+        assert!(!config.resolve_force_path_style().await);
+
+        // The profile does not exist.
+        let config = create_client_config_with_profile("no_such_profile");
+        assert!(!config.resolve_force_path_style().await);
+    }
+
+    #[tokio::test]
+    async fn force_path_style_option_takes_precedence_over_profile() {
+        let mut config = create_client_config_with_profile("with_virtual_style");
+        config.force_path_style = true;
+
+        assert!(config.resolve_force_path_style().await);
+    }
+
+    #[test]
+    fn parse_addressing_style_from_s3_settings() {
+        assert_eq!(
+            parse_s3_addressing_style("\naddressing_style = path"),
+            Some("path")
+        );
+        assert_eq!(
+            parse_s3_addressing_style("\nmax_concurrent_requests = 20\naddressing_style=virtual"),
+            Some("virtual")
+        );
+        assert_eq!(
+            parse_s3_addressing_style("\nmax_concurrent_requests = 20"),
+            None
+        );
+        assert_eq!(parse_s3_addressing_style(""), None);
     }
 
     /// `--target-no-sign-request` disables credential loading. Exercises the
