@@ -1252,15 +1252,15 @@ Human engineers authored the requirements, design specifications, and s3sync ref
 
 ### Quality verification (by AI self-assessment)
 
-Measurements below are taken at v1.4.3 (commit `01c8698`, 2026-12-17). The coverage figures are computed from `lcov.info` (the LCOV artifact of a `cargo llvm-cov` run on the maintainer's machine, generated 2026-12-08; the files under `src/` and `tests/` are unchanged since that run). `lcov.info` carries line and function records only, so region and branch coverage are not reported, and the file does not record which test targets produced it — the figures are therefore not attributed to a specific unit/e2e combination. Everything else in the table was re-measured on the commit above (rustc 1.100.1).
+Measurements below are taken at v1.5.0 (commit `844203d`, 2026-12-21). The coverage figures are computed from `lcov.info` (the LCOV artifact of a `cargo llvm-cov` run on the maintainer's machine, generated 2026-12-21, after that commit; the files under `src/` and `tests/` and `Cargo.lock` are unchanged since that run). `lcov.info` carries line and function records only, so region and branch coverage are not reported, and the file does not record which test targets produced it — the figures are therefore not attributed to a specific unit/e2e combination. Everything else in the table was re-measured on the commit above (rustc 1.100.1).
 
 | Metric                         | Value                                                         |
 |--------------------------------|---------------------------------------------------------------|
-| Production code                | ~17,000 lines of Rust across 40 source files in `src/`        |
-| Unit tests (in `src/`)         | 612 `#[test]` / `#[tokio::test]` annotations (`cargo test --all-targets`: 611 passed, 1 ignored — a helper that another test runs in an isolated time zone) |
+| Production code                | ~18,000 lines of Rust across 40 source files in `src/`        |
+| Unit tests (in `src/`)         | 642 `#[test]` / `#[tokio::test]` annotations (`cargo test --all-targets`: 641 passed, 1 ignored — a helper that another test runs in an isolated time zone) |
 | Process-level CLI tests        | 8 annotations across 3 `tests/cli_*.rs` files (spawn the built binary; no AWS access needed; all 8 passed) |
 | E2E integration tests          | 115 annotations across 8 `tests/e2e_*.rs` files (gated behind `--cfg e2e_test`; run only by the maintainer against live AWS) |
-| Code coverage (`lcov.info`)    | 98.85% lines (114 / 9,920 missed), 98.41% functions (15 / 946 missed), over the 37 source files with instrumented code |
+| Code coverage (`lcov.info`)    | 98.90% lines (116 / 10,528 missed), 98.53% functions (15 / 1,022 missed), over the 37 source files with instrumented code |
 | Static analysis (clippy)       | 0 warnings (`cargo clippy --all-features`)                    |
 | Formatting                     | 0 diffs (`cargo fmt --all --check`)                           |
 | Supply chain (cargo-deny)      | Clean (`cargo deny -L error check`); runs per-PR in `ci.yml` and daily at 01:34 UTC in `cargo-deny.yml`; `advisories.ignore = []` |
@@ -1270,7 +1270,7 @@ What these numbers do and do not show:
 - They show what the measured test run exercises, not how the binary behaves under production load over time. CI asserts only the non-e2e build (unit and process-level CLI tests) on every push and PR; it neither produces nor gates on coverage.
 - Coverage is a structural metric. A covered line can still be incorrect; an uncovered line can still be correct. Use it to size the test surface, not to certify behaviour.
 - The e2e suite covers live-AWS paths (recursive and versioned listings, filters, sorting, display flags, bucket listing, Express One Zone, a 16K-object listing-completeness run, and UTF-8/control-character edge cases) but runs only on the maintainer's machine; CI does not exercise it, and it was not run for this update.
-- The largest remaining gap is `src/storage/s3/mod.rs` (32 of 2,859 lines missed); no other file misses more than 10 lines.
+- The largest remaining gap is `src/storage/s3/mod.rs` (32 of 2,912 lines missed); no other file misses more than 10 lines.
 
 The codebase is built through spec-driven development with human review at every step. Test counts and coverage will change as refinements are added.
 
