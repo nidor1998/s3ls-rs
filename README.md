@@ -1435,46 +1435,53 @@ The scale is this assessment's own judgment, not a measurement: 10 would mean no
 <details>
 <summary>Click to expand the full assessment</summary>
 
-**Is s3ls reliable?** For routine browsing of a stable bucket, yes. For proving that every object is present, a listing alone is insufficient. In local tests, two successful runs gave different object counts at the same depth limit, and two distinct names could appear identical. If a missing entry would affect a backup, migration, or deletion decision, compare the full names and counts with an independent inventory before acting.
+**s3ls 1.5.0 is reliable for routine browsing of a stable bucket.** A successful listing alone cannot establish that every object is accounted for. In local tests the command reported success even when it omitted an entry or displayed two different names identically.
 
-#### What the command can do
+#### Scope and evidence
 
-The CLI requests lists of buckets, directory buckets, objects, versions, and delete markers. Its listing code has no operation to download object contents, upload data, delete objects, or change bucket settings. The separate live AWS test suite creates and deletes resources.
+The review on 2026-12-23 covered all 53 Rust files at `db6462a` (40 under `src/`, 12 under `tests/` and `build.rs`), plus the build configuration, dependency manifest, lockfile and workflows. It did not audit third-party source code or verify distributed binaries.
 
-The CLI accepts both HTTP and HTTPS endpoints. Its configuration log redacts explicit secret keys and session tokens, but trace output can include the endpoint URL, bucket, prefix, and pagination information. Debug logs can include individual object names. Use a trusted HTTPS endpoint and keep sensitive values out of URLs and command arguments. The [credential code](src/types/mod.rs) clears its `AccessKeys` fields on drop. The [argument parser](src/config/args/mod.rs) also holds separate copies as ordinary strings.
+On macOS with Rust 1.100.1, `cargo test --all-features --locked --offline --quiet` reported **649 passed, 0 failed and 1 ignored**. The ignored daylight-saving-time test ran separately through its [parent test](src/types/datetime.rs#L298). The [live AWS tests](tests/README.md) create and delete resources and were not rerun against AWS. Clippy checked all targets, including those tests, and reported four warnings, all in test code.
 
-#### What affects completeness
+The supplied `lcov.info` covers the combined unit and end-to-end run. Its 37 file records include test code under `src/`. The file provides no separate rates by suite and no branch measurements.
 
-The [listing engine](src/storage/s3/mod.rs) follows pages and reports an error if a truncated object page lacks a continuation token or a truncated version page lacks a next key marker. It rejects an immediately repeated token or key/version marker pair. [Bucket listings](src/bucket_lister.rs) also reject immediately repeated tokens. These checks compare consecutive pages only. Separate requests can observe changes made during a listing.
+| Coverage calculation | Lines hit / counted | Functions hit / counted |
+|---|---:|---:|
+| Sum of file summaries (`LH/LF`, `FNH/FNF`) | 10,412 / 10,528 (98.90%) | 1,007 / 1,022 (98.53%) |
+| Individual records with a positive count (`DA`, `FNDA`) | 10,002 / 10,059 (99.43%) | 1,305 / 1,482 (88.06%) |
 
-The following results came from the CLI against a local server with simulated S3 responses. Each command exited with status 0.
+The two counting methods give different totals. The report does not explain the difference. Coverage measures which code ran. It cannot tell how often a listing will be complete.
 
-| Case | Observed result |
-| --- | --- |
-| A bucket contained an object named `dir/` and another named `dir/file`. Both runs used `-r --max-depth 1 --json --summarize`. | With `--max-parallel-listings 1`, the CLI printed `dir/` as both an object and a prefix and counted one object. With 64 workers, it printed only the prefix and counted zero objects. The parallel traversal stopped before opening that prefix. |
-| One of two object records lacked `LastModified`. | Only the dated object appeared. There was no warning. The conversion code also skips records without a key and treats missing or negative sizes as zero. |
-| The target prefix was `data` and the keys were `data/x` and `datax`. | With `--json --show-relative-path`, both keys appeared as `x`. |
-| One key contained a newline between `a` and `b`. The other contained the literal characters `a\x0ab`. | One-per-line output displayed both as `a\x0ab`. JSON preserved the distinction. |
+#### Safety and correctness checks
 
-For exact names, use `--json` without `--show-relative-path`. For a full current-object listing, use `--recursive` without a depth limit or filters. A `Prefix` row groups names and contributes nothing to the object count. With `--all-versions`, the summary counts each returned object version separately and reports delete markers separately.
+The following checks use the source, the local test suite and additional runs of the compiled CLI against a local server simulating S3. Each check carries one point. The score depends on these ten criteria and does not estimate the probability of success.
 
-Sorting holds all matching entries in memory. With `--no-sort`, output can start before the last request succeeds, so a failure can leave a partial file. Check the exit status and confirm that the receiving program read the entire output. The [CLI](src/bin/s3ls/main.rs) treats a closed output pipe as success. A handled Ctrl+C during object or version listing returns 130.
+| Check | Result | Evidence |
+|---|---|---|
+| The CLI issues only listing operations on stored data | Pass | The [bucket](src/bucket_lister.rs) and [object](src/storage/s3/mod.rs) listing paths request names and metadata. They contain no calls to upload, overwrite or delete data, change bucket settings or download object contents. |
+| Bucket listing follows the next page | Pass | The CLI sent the token from the first page and returned both bucket names in sorted order. |
+| Full recursive listing returns every test name exactly once | Pass | Each of four runs matched all 16,082 expected names and the total of 16,082 bytes. The runs combined `--max-parallel-listings` values of 1 and 64 with default sorting and `--no-sort`, using the [large test’s naming pattern](tests/e2e_large_listing.rs). |
+| Versions and deletions remain distinguishable | Pass | Across three pages for one name, `--all-versions --json --summarize` returned two versions totaling 300 bytes and counted one deletion record separately. |
+| Size filters respect their boundaries | Pass | With a lower limit of 100 bytes and an upper limit of 200, the 100-byte version and the deletion record remained. The 200-byte version was excluded. |
+| Page errors signal failure | Pass | A missing next-page token, an immediately repeated token and access denied on page two each produced exit code 1. With `--no-sort`, the first row had already been written before the access error. |
+| Interruptions are distinguishable from completion | Pass | [Process tests](tests/cli_sigint_exit_code.rs) observed exit code 130 after Ctrl+C during object, recursive and version listings, and 0 for the uninterrupted control. |
+| The depth limit gives the same count at both parallelism settings | Fail | For `top.txt`, a zero-byte object named `dir/` and `dir/item`, both full scans counted three. With `--max-depth 1`, the sequential scan counted two and the parallel scan counted one. Both exited 0. |
+| A missing modification date triggers a warning or failure | Fail | Of two objects in a simulated response, one lacked `LastModified`. The CLI [skipped that entry](src/storage/s3/mod.rs#L957) without warning, counted one object and exited 0. |
+| Displayed names always identify distinct objects | Fail | In `-1` output, a tab and the literal characters `\x09` looked identical. With prefix `logs`, `--json --show-relative-path` displayed both `logs/a` and `logsa` as `a`. Full-name JSON distinguished both pairs. |
 
-#### Review and test evidence
+#### Interpreting the output
 
-On 2026-12-17, Codex reviewed version 1.4.3 at commit `f271358`, covering all 40 Rust files under `src/`, including embedded tests, all 12 Rust files under `tests/`, and `build.rs`. The review did not audit third-party dependency source or verify distributed binaries.
+The [sequential scan](src/storage/s3/mod.rs#L406) treats the object named `dir/` as being at the same depth as `top.txt`. The [parallel scan](src/storage/s3/mod.rs#L730) stops at the depth boundary and reports `dir/` only as a folder grouping. [Summaries](src/display/mod.rs#L174) exclude these groupings and count each included object version separately. The total comes from the same entries as the listing, so it cannot reveal an omitted object.
 
-- `cargo test --all-features --locked --offline --quiet` reported **619 passed, 0 failed, 1 ignored**. The passing time-zone test runs the ignored helper in a separate process.
-- The eight E2E suites contain 115 tests. They were type-checked with `--cfg e2e_test` during this review. No live AWS tests were run. The [large-listing test](tests/e2e_large_listing.rs) compares sets of names for a 16,082-object fixture. Set equality detects missing or unexpected names but cannot detect duplicate rows.
+[Default sorting](src/aggregate.rs#L76) holds all matching entries in memory. `--no-sort` streams object rows, so discard partial results after a failure. The [CLI](src/bin/s3ls/main.rs#L131) also treats a closed output pipe as success. A program reading only the first few rows can therefore leave a successful exit code.
 
-The supplied `lcov.info` contains 37 source records, including test code. It has no per-suite labels, branch measurements, or commit identifier. Separate unit and E2E coverage rates cannot be recovered from it. Its summary counters and individual records give different totals.
+The [credential formatter](src/types/mod.rs#L79) redacts the secret key and session token in configuration logs. Verbose logs can still include bucket names, prefixes and object names. The [endpoint option](src/config/args/value_parser/url.rs) accepts both HTTP and HTTPS.
 
-| Coverage measure | Sum of file summaries | Individual records with a positive execution count |
-| --- | ---: | ---: |
-| Lines | 9,806 / 9,920 (98.85%) | 9,441 / 9,497 (99.41%) |
-| Functions | 931 / 946 (98.41%) | 1,215 / 1,364 (89.08%) |
+#### Conclusion: can s3ls be relied on?
 
-The summaries use `LH/LF` and `FNH/FNF`. The individual counts use `DA` and `FNDA`. The file does not explain the discrepancy. These percentages measure which code ran. They do not estimate the chance that a listing is complete.
+**7/10 for safety and correctness.** Seven of the ten checks passed. **Yes, for browsing a stable bucket.** A listing alone is insufficient evidence that a backup or migration is complete or that it is safe to delete the originals.
+
+For a full inventory, use `--recursive --json` without `--max-depth`, `--show-relative-path` or filters. Read the entire output, check the exit code and compare names and sizes with an independent inventory. If history matters, add `--all-versions` and compare version IDs and deletion records too. Matching names and sizes alone cannot verify file contents.
 
 </details>
 
