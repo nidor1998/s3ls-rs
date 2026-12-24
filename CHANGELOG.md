@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- [Breaking change] Only the options in the following sections of `--help` are now read from environment variables:
+  AWS Configuration, Performance, Tracing/Logging, Retry Options and Timeout Options (except `--aws-config-file` /
+  `--aws-shared-credentials-file`). A variable set for an unrelated purpose could silently change what s3ls lists or
+  how it is displayed. Set the other options on the command line instead.
+  - s3ls now exits with an error (exit code `2`) if a variable that is no longer read is set, whatever its value is,
+    even if the option is also specified on the command line. Ignoring it could silently change the listing (e.g.
+    without `FILTER_EXCLUDE_REGEX` or `STORAGE_CLASS`). The error lists the variables to unset and the corresponding
+    options. `--auto-complete-shell` skips this check.
+  - This includes the variables that have not been read since v1.5.0, which v1.5.0 ignored: `RECURSIVE`, `MAX_DEPTH`,
+    `SORT`, `REVERSE`, `HEADER`, `JSON` and `TSV`. Their names are generic, so unset them for s3ls
+    (e.g. `env -u JSON s3ls ...`) if another tool needs them.
+  - The options in the following sections are no longer read from environment variables: General, Bucket Listing,
+    Filtering, Sort, Display and Advanced.
+  - `RUST_LOG` and the environment variables of the AWS SDK (e.g. `AWS_PROFILE`) are not affected.
+  - `AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE` are no longer read into `--aws-config-file` /
+    `--aws-shared-credentials-file`. The AWS SDK still reads them, as the AWS CLI does: `~` is expanded, and a missing
+    file is ignored. Before, with `--target-profile`, s3ls read the path as is and failed if the file did not exist.
+
+### Fixed
+
+- Fixed `--aws-config-file` / `--aws-shared-credentials-file` being ignored without `--target-profile`. The endpoint
+  URL, the region and the credentials were silently read from the default files (`~/.aws/config`,
+  `~/.aws/credentials`) instead, so s3ls could list a different storage than intended. The custom files are now read
+  with any credential, as `AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE` are: without a profile, the profile in
+  `AWS_PROFILE` (otherwise `default`) is used. If you pass these options without a profile, check the `default`
+  profile of the custom files before updating.
+
 ## [1.5.0] - 2026-12-21
 
 ### Added
