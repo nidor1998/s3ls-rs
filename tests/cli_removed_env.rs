@@ -5,11 +5,29 @@
 
 use std::process::{Command, Output};
 
+/// Build an s3ls command that does not inherit the environment of the host, so
+/// that an exported variable (e.g. `JSON`, `TARGET_PROFILE`) cannot change the
+/// result.
+fn s3ls_command() -> Command {
+    // Windows needs SystemRoot to open a socket, and coverage tools set
+    // LLVM_PROFILE_FILE.
+    const INHERITED_ENV_VARS: [&str; 2] = ["SystemRoot", "LLVM_PROFILE_FILE"];
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_s3ls"));
+    command.env_clear();
+    for name in INHERITED_ENV_VARS {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
+}
+
 /// List a bucket on an endpoint that refuses the connection, with the
 /// environment variables. The exit code is 1 (listing error) when the
 /// arguments and the environment are accepted.
 fn list_with_env(envs: &[(&str, &str)], args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_s3ls"))
+    s3ls_command()
         .envs(envs.iter().copied())
         .args([
             "s3://my-bucket/",
@@ -106,7 +124,7 @@ fn removed_env_var_is_rejected_even_if_the_option_is_specified() {
 
 #[test]
 fn auto_complete_shell_ignores_removed_env_vars() {
-    let output = Command::new(env!("CARGO_BIN_EXE_s3ls"))
+    let output = s3ls_command()
         .env("STORAGE_CLASS", "GLACIER")
         .args(["--auto-complete-shell", "bash"])
         .output()
