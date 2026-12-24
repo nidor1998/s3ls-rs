@@ -5,7 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.6.0] - 2026-12-25
+
+### Fixed
+
+- Fixed `--aws-config-file` / `--aws-shared-credentials-file` being ignored without `--target-profile`. The endpoint
+  URL, the region and the credentials were silently read from the default files (`~/.aws/config`,
+  `~/.aws/credentials`) instead, so s3ls could list a different storage than intended. The custom files are now read
+  with any credential, as `AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE` are: without a profile, the profile in
+  `AWS_PROFILE` (otherwise `default`) is used. If you pass these options without a profile, check the `default`
+  profile of the custom files before updating.
 
 ### Changed
 
@@ -26,15 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE` are no longer read into `--aws-config-file` /
     `--aws-shared-credentials-file`. The AWS SDK still reads them, as the AWS CLI does: `~` is expanded, and a missing
     file is ignored. Before, with `--target-profile`, s3ls read the path as is and failed if the file did not exist.
-
-### Fixed
-
-- Fixed `--aws-config-file` / `--aws-shared-credentials-file` being ignored without `--target-profile`. The endpoint
-  URL, the region and the credentials were silently read from the default files (`~/.aws/config`,
-  `~/.aws/credentials`) instead, so s3ls could list a different storage than intended. The custom files are now read
-  with any credential, as `AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE` are: without a profile, the profile in
-  `AWS_PROFILE` (otherwise `default`) is used. If you pass these options without a profile, check the `default`
-  profile of the custom files before updating.
+- aws-sdk-s3 `v1.166.0` (unchanged)
+- Updated other dependencies
 
 ## [1.5.0] - 2026-12-21
 
