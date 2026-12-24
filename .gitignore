@@ -3,3 +3,4 @@
 .idea
 .devcontainer
 lcov.info
+.DS_Store

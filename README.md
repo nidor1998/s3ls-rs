@@ -286,6 +286,10 @@ s3ls provides structured logging through the `tracing` framework:
 
 s3ls uses standard AWS credential mechanisms and requires no configuration files. It works out of the box with existing AWS CLI profiles, environment variables, and IAM roles.
 
+Connection, performance, logging, retry and timeout options can also be set via environment variables. Only the options in the following sections of `--help` are read from environment variables (except `--aws-config-file` and `--aws-shared-credentials-file`): AWS Configuration, Performance, Tracing/Logging, Retry Options and Timeout Options. `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` are read by the AWS SDK.
+
+The other options must be specified on the command line, so that a variable set for another purpose cannot change what s3ls does. If a variable that was supported in v1.5.0 or earlier but no longer is (e.g. `JSON`, `STORAGE_CLASS`, `FILTER_EXCLUDE_REGEX`) is set, s3ls exits with an error, so that it is not silently ignored.
+
 ```bash
 # List all objects recursively
 s3ls --recursive s3://my-bucket/
@@ -891,7 +895,7 @@ s3ls requires the following IAM permissions:
 |-----------|---------|
 | 0 | Success (also returned when no objects match the given prefix) |
 | 1 | General error |
-| 2 | Invalid command line arguments |
+| 2 | Invalid command line arguments, or an environment variable that is no longer supported is set |
 | 130 | Interrupted by Ctrl+C (SIGINT); the output may be incomplete |
 
 ## Advanced options
@@ -1051,57 +1055,57 @@ Options:
 
 General:
   -r, --recursive              List all objects recursively (enables parallel listing)
-      --all-versions           List all versions including delete markers [env: LIST_ALL_VERSIONS=]
-      --hide-delete-markers    Hide delete markers from version listing (requires --all-versions) [env: HIDE_DELETE_MARKERS=]
+      --all-versions           List all versions including delete markers
+      --hide-delete-markers    Hide delete markers from version listing (requires --all-versions)
       --max-depth <MAX_DEPTH>  Maximum depth for recursive listing (requires --recursive)
 
 Bucket Listing:
       --bucket-name-prefix <BUCKET_NAME_PREFIX>
-          Filter buckets by name prefix (bucket listing only) [env: BUCKET_NAME_PREFIX=]
+          Filter buckets by name prefix (bucket listing only)
       --list-express-one-zone-buckets
-          List only Express One Zone directory buckets (bucket listing only) [env: LIST_EXPRESS_ONE_ZONE_BUCKETS=]
+          List only Express One Zone directory buckets (bucket listing only)
       --show-bucket-arn
-          Show bucket ARN column (bucket listing only) [env: SHOW_BUCKET_ARN=]
+          Show bucket ARN column (bucket listing only)
 
 Filtering:
       --filter-include-regex <FILTER_INCLUDE_REGEX>
-          List only objects whose key matches this regex [env: FILTER_INCLUDE_REGEX=]
+          List only objects whose key matches this regex
       --filter-exclude-regex <FILTER_EXCLUDE_REGEX>
-          Skip objects whose key matches this regex [env: FILTER_EXCLUDE_REGEX=]
+          Skip objects whose key matches this regex
       --filter-mtime-before <FILTER_MTIME_BEFORE>
-          List only objects modified before this time [env: FILTER_MTIME_BEFORE=]
+          List only objects modified before this time
       --filter-mtime-after <FILTER_MTIME_AFTER>
-          List only objects modified at or after this time [env: FILTER_MTIME_AFTER=]
+          List only objects modified at or after this time
       --filter-smaller-size <FILTER_SMALLER_SIZE>
-          List only objects smaller than this size [env: FILTER_SMALLER_SIZE=]
+          List only objects smaller than this size
       --filter-larger-size <FILTER_LARGER_SIZE>
-          List only objects larger than or equal to this size [env: FILTER_LARGER_SIZE=]
+          List only objects larger than or equal to this size
       --storage-class <STORAGE_CLASS>
-          Comma-separated list of storage classes to include [env: STORAGE_CLASS=]
+          Comma-separated list of storage classes to include
 
 Sort:
       --sort <SORT>  Sort results by field(s), comma-separated (default: key for objects, bucket for bucket listing) [possible values: key, size, date, bucket, region]
       --reverse      Reverse the sort order
-      --no-sort      Disable sorting and stream results directly in arbitrary order (reduces memory usage) [env: NO_SORT=]
+      --no-sort      Disable sorting and stream results directly in arbitrary order (reduces memory usage)
 
 Display:
-      --summarize                Append summary line (total count, total size) [env: SUMMARIZE=]
-      --human-readable           Human-readable sizes (e.g. 1.2KiB) [env: HUMAN_READABLE=]
-      --show-relative-path       Show key relative to prefix instead of full path [env: SHOW_RELATIVE_PATH=]
-      --show-etag                Show ETAG column [env: SHOW_ETAG=]
-      --show-storage-class       Show STORAGE_CLASS column [env: SHOW_STORAGE_CLASS=]
-      --show-checksum-algorithm  Show CHECKSUM_ALGORITHM column [env: SHOW_CHECKSUM_ALGORITHM=]
-      --show-checksum-type       Show CHECKSUM_TYPE column [env: SHOW_CHECKSUM_TYPE=]
-      --show-is-latest           Show IS_LATEST column (requires --all-versions) [env: SHOW_IS_LATEST=]
-      --show-owner               Show OWNER_DISPLAY_NAME and OWNER_ID columns [env: SHOW_OWNER=]
-      --show-restore-status      Show IS_RESTORE_IN_PROGRESS and RESTORE_EXPIRY_DATE columns [env: SHOW_RESTORE_STATUS=]
-      --show-local-time          Display timestamps in local time instead of UTC [env: SHOW_LOCAL_TIME=]
+      --summarize                Append summary line (total count, total size)
+      --human-readable           Human-readable sizes (e.g. 1.2KiB)
+      --show-relative-path       Show key relative to prefix instead of full path
+      --show-etag                Show ETAG column
+      --show-storage-class       Show STORAGE_CLASS column
+      --show-checksum-algorithm  Show CHECKSUM_ALGORITHM column
+      --show-checksum-type       Show CHECKSUM_TYPE column
+      --show-is-latest           Show IS_LATEST column (requires --all-versions)
+      --show-owner               Show OWNER_DISPLAY_NAME and OWNER_ID columns
+      --show-restore-status      Show IS_RESTORE_IN_PROGRESS and RESTORE_EXPIRY_DATE columns
+      --show-local-time          Display timestamps in local time instead of UTC
       --header                   Add a header row to each column
       --json                     Output as NDJSON (one JSON object per line)
-      --show-objects-only        Show only objects, hiding common prefixes (directory markers) from output [env: SHOW_OBJECTS_ONLY=]
-      --raw-output               Emit raw S3 key/prefix bytes without escaping control characters [env: RAW_OUTPUT=]
+      --show-objects-only        Show only objects, hiding common prefixes (directory markers) from output
+      --raw-output               Emit raw S3 key/prefix bytes without escaping control characters
       --tsv                      Emit tab-separated text (TSV) instead of the default whitespace-aligned columns
-  -1, --one                      Display only the key (or bucket name), one per line, with no other columns. All `--show-*` options are ignored. For object listings, common prefixes are emitted unless `--show-objects-only` is set [env: ONE_LINE=]
+  -1, --one                      Display only the key (or bucket name), one per line, with no other columns. All `--show-*` options are ignored. For object listings, common prefixes are emitted unless `--show-objects-only` is set
 
 Tracing/Logging:
       --json-tracing           Output structured logs in JSON format [env: JSON_TRACING=]
@@ -1111,9 +1115,9 @@ Tracing/Logging:
 
 AWS Configuration:
       --aws-config-file <AWS_CONFIG_FILE>
-          Path to the AWS config file [env: AWS_CONFIG_FILE=]
+          Path to the AWS config file
       --aws-shared-credentials-file <AWS_SHARED_CREDENTIALS_FILE>
-          Path to the AWS shared credentials file [env: AWS_SHARED_CREDENTIALS_FILE=]
+          Path to the AWS shared credentials file
       --target-profile <TARGET_PROFILE>
           Target AWS CLI profile [env: TARGET_PROFILE=]
       --target-access-key <TARGET_ACCESS_KEY>
@@ -1169,9 +1173,9 @@ Timeout Options:
 
 Advanced:
       --max-keys <MAX_KEYS>
-          Maximum number of objects returned in a single list object request (1-1000) [env: MAX_KEYS=] [default: 1000]
+          Maximum number of objects returned in a single list object request (1-1000) [default: 1000]
       --auto-complete-shell <AUTO_COMPLETE_SHELL>
-          Generate shell completions for the given shell [env: AUTO_COMPLETE_SHELL=] [possible values: bash, elvish, fish, powershell, zsh]
+          Generate shell completions for the given shell [possible values: bash, elvish, fish, powershell, zsh]
 ```
 
 </details>

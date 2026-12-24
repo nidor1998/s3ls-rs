@@ -11,6 +11,7 @@ use shadow_rs::shadow;
 #[cfg(feature = "version")]
 shadow!(build);
 
+mod removed_env;
 mod value_parser;
 
 #[cfg(test)]
@@ -130,18 +131,12 @@ pub struct CLIArgs {
     pub recursive: bool,
 
     /// List all versions including delete markers
-    #[arg(
-        long,
-        env = "LIST_ALL_VERSIONS",
-        default_value_t = false,
-        help_heading = "General"
-    )]
+    #[arg(long, default_value_t = false, help_heading = "General")]
     pub all_versions: bool,
 
     /// Hide delete markers from version listing (requires --all-versions)
     #[arg(
         long,
-        env,
         default_value_t = false,
         requires = "all_versions",
         help_heading = "General"
@@ -153,11 +148,11 @@ pub struct CLIArgs {
     pub max_depth: Option<u16>,
 
     /// Filter buckets by name prefix (bucket listing only)
-    #[arg(long, env, help_heading = "Bucket Listing")]
+    #[arg(long, help_heading = "Bucket Listing")]
     pub bucket_name_prefix: Option<String>,
 
     /// List only Express One Zone directory buckets (bucket listing only)
-    #[arg(long, env, default_value_t = false, help_heading = "Bucket Listing")]
+    #[arg(long, default_value_t = false, help_heading = "Bucket Listing")]
     pub list_express_one_zone_buckets: bool,
 
     // -----------------------------------------------------------------------
@@ -166,7 +161,6 @@ pub struct CLIArgs {
     /// List only objects whose key matches this regex
     #[arg(
         long,
-        env,
         value_parser = value_parser::regex::parse_regex,
         help_heading = "Filtering",
         long_help = "List only objects whose key matches the given regular expression.\n\nExample: --filter-include-regex '\\.csv$'"
@@ -176,7 +170,6 @@ pub struct CLIArgs {
     /// Skip objects whose key matches this regex
     #[arg(
         long,
-        env,
         value_parser = value_parser::regex::parse_regex,
         help_heading = "Filtering",
         long_help = "Skip objects whose key matches the given regular expression.\n\nExample: --filter-exclude-regex '^temp/'"
@@ -186,7 +179,6 @@ pub struct CLIArgs {
     /// List only objects modified before this time
     #[arg(
         long,
-        env,
         value_parser = crate::types::datetime::parse_rfc3339_utc,
         help_heading = "Filtering",
         long_help = "List only objects modified before the given time (RFC 3339 format).\nExample: 2023-02-19T12:00:00Z"
@@ -196,7 +188,6 @@ pub struct CLIArgs {
     /// List only objects modified at or after this time
     #[arg(
         long,
-        env,
         value_parser = crate::types::datetime::parse_rfc3339_utc,
         help_heading = "Filtering",
         long_help = "List only objects modified at or after the given time (RFC 3339 format).\nExample: 2023-02-19T12:00:00Z"
@@ -206,7 +197,6 @@ pub struct CLIArgs {
     /// List only objects smaller than this size
     #[arg(
         long,
-        env,
         value_parser = value_parser::human_bytes::check_human_bytes,
         help_heading = "Filtering",
         long_help = "List only objects smaller than the given size.\nSupported suffixes: KB, KiB, MB, MiB, GB, GiB, TB, TiB\nA suffix ending in a lowercase b means bits, not bytes (e.g. 8Mb = 1MB)."
@@ -216,7 +206,6 @@ pub struct CLIArgs {
     /// List only objects larger than or equal to this size
     #[arg(
         long,
-        env,
         value_parser = value_parser::human_bytes::check_human_bytes,
         help_heading = "Filtering",
         long_help = "List only objects larger than or equal to the given size.\nSupported suffixes: KB, KiB, MB, MiB, GB, GiB, TB, TiB\nA suffix ending in a lowercase b means bits, not bytes (e.g. 8Mb = 1MB)."
@@ -226,7 +215,6 @@ pub struct CLIArgs {
     /// Comma-separated list of storage classes to include
     #[arg(
         long,
-        env,
         value_delimiter = ',',
         value_parser = value_parser::storage_class::parse_storage_class,
         help_heading = "Filtering",
@@ -246,25 +234,19 @@ pub struct CLIArgs {
     pub reverse: bool,
 
     /// Disable sorting and stream results directly in arbitrary order (reduces memory usage)
-    #[arg(long, env, default_value_t = false, conflicts_with_all = ["sort", "reverse"], help_heading = "Sort")]
+    #[arg(long, default_value_t = false, conflicts_with_all = ["sort", "reverse"], help_heading = "Sort")]
     pub no_sort: bool,
 
     // -----------------------------------------------------------------------
     // Display options
     // -----------------------------------------------------------------------
     /// Append summary line (total count, total size)
-    #[arg(
-        long = "summarize",
-        env = "SUMMARIZE",
-        default_value_t = false,
-        help_heading = "Display"
-    )]
+    #[arg(long = "summarize", default_value_t = false, help_heading = "Display")]
     pub summary: bool,
 
     /// Human-readable sizes (e.g. 1.2KiB)
     #[arg(
         long = "human-readable",
-        env = "HUMAN_READABLE",
         default_value_t = false,
         conflicts_with = "json",
         help_heading = "Display"
@@ -272,13 +254,12 @@ pub struct CLIArgs {
     pub human: bool,
 
     /// Show key relative to prefix instead of full path
-    #[arg(long, env, default_value_t = false, help_heading = "Display")]
+    #[arg(long, default_value_t = false, help_heading = "Display")]
     pub show_relative_path: bool,
 
     /// Show ETAG column
     #[arg(
         long,
-        env,
         default_value_t = false,
         conflicts_with = "json",
         help_heading = "Display"
@@ -288,7 +269,6 @@ pub struct CLIArgs {
     /// Show STORAGE_CLASS column
     #[arg(
         long,
-        env,
         default_value_t = false,
         conflicts_with = "json",
         help_heading = "Display"
@@ -298,7 +278,6 @@ pub struct CLIArgs {
     /// Show CHECKSUM_ALGORITHM column
     #[arg(
         long,
-        env,
         default_value_t = false,
         conflicts_with = "json",
         help_heading = "Display"
@@ -308,7 +287,6 @@ pub struct CLIArgs {
     /// Show CHECKSUM_TYPE column
     #[arg(
         long,
-        env,
         default_value_t = false,
         conflicts_with = "json",
         help_heading = "Display"
@@ -318,7 +296,6 @@ pub struct CLIArgs {
     /// Show IS_LATEST column (requires --all-versions)
     #[arg(
         long,
-        env,
         default_value_t = false,
         requires = "all_versions",
         conflicts_with = "json",
@@ -327,19 +304,19 @@ pub struct CLIArgs {
     pub show_is_latest: bool,
 
     /// Show OWNER_DISPLAY_NAME and OWNER_ID columns
-    #[arg(long, env, default_value_t = false, help_heading = "Display")]
+    #[arg(long, default_value_t = false, help_heading = "Display")]
     pub show_owner: bool,
 
     /// Show IS_RESTORE_IN_PROGRESS and RESTORE_EXPIRY_DATE columns
-    #[arg(long, env, default_value_t = false, help_heading = "Display")]
+    #[arg(long, default_value_t = false, help_heading = "Display")]
     pub show_restore_status: bool,
 
     /// Show bucket ARN column (bucket listing only)
-    #[arg(long, env, default_value_t = false, help_heading = "Bucket Listing")]
+    #[arg(long, default_value_t = false, help_heading = "Bucket Listing")]
     pub show_bucket_arn: bool,
 
     /// Display timestamps in local time instead of UTC
-    #[arg(long, env, default_value_t = false, help_heading = "Display")]
+    #[arg(long, default_value_t = false, help_heading = "Display")]
     pub show_local_time: bool,
 
     /// Add a header row to each column
@@ -356,7 +333,7 @@ pub struct CLIArgs {
     pub json: bool,
 
     /// Show only objects, hiding common prefixes (directory markers) from output
-    #[arg(long, env, default_value_t = false, help_heading = "Display")]
+    #[arg(long, default_value_t = false, help_heading = "Display")]
     pub show_objects_only: bool,
 
     /// Emit raw S3 key/prefix bytes without escaping control characters.
@@ -369,7 +346,6 @@ pub struct CLIArgs {
     /// trust the bucket contents and need byte-exact keys for piping.
     #[arg(
         long,
-        env,
         default_value_t = false,
         conflicts_with = "json",
         help_heading = "Display"
@@ -411,7 +387,6 @@ pub struct CLIArgs {
     #[arg(
         short = '1',
         long = "one",
-        env,
         default_value_t = false,
         conflicts_with = "json",
         help_heading = "Display"
@@ -444,12 +419,14 @@ pub struct CLIArgs {
     // -----------------------------------------------------------------------
     // AWS configuration (reused from s3rm-rs)
     // -----------------------------------------------------------------------
+    // Not read from AWS_CONFIG_FILE / AWS_SHARED_CREDENTIALS_FILE: the SDK reads them itself, with
+    // `~` expanded and a missing file treated as empty. A path given here is read as is and must exist.
     /// Path to the AWS config file
-    #[arg(long, env, help_heading = "AWS Configuration")]
+    #[arg(long, help_heading = "AWS Configuration")]
     pub aws_config_file: Option<PathBuf>,
 
     /// Path to the AWS shared credentials file
-    #[arg(long, env, help_heading = "AWS Configuration")]
+    #[arg(long, help_heading = "AWS Configuration")]
     pub aws_shared_credentials_file: Option<PathBuf>,
 
     /// Target AWS CLI profile
@@ -569,11 +546,11 @@ pub struct CLIArgs {
     // Advanced options
     // -----------------------------------------------------------------------
     /// Maximum number of objects returned in a single list object request (1-1000)
-    #[arg(long, env, default_value_t = DEFAULT_MAX_KEYS, value_parser = clap::value_parser!(i32).range(1..=1000), help_heading = "Advanced")]
+    #[arg(long, default_value_t = DEFAULT_MAX_KEYS, value_parser = clap::value_parser!(i32).range(1..=1000), help_heading = "Advanced")]
     pub max_keys: i32,
 
     /// Generate shell completions for the given shell
-    #[arg(long, env, help_heading = "Advanced")]
+    #[arg(long, help_heading = "Advanced")]
     pub auto_complete_shell: Option<clap_complete::shells::Shell>,
 }
 
@@ -722,6 +699,11 @@ impl TryFrom<CLIArgs> for crate::config::Config {
     type Error = String;
 
     fn try_from(args: CLIArgs) -> Result<Self, Self::Error> {
+        // Generating a completion script lists nothing, and shell profiles may run it.
+        if args.auto_complete_shell.is_none() {
+            removed_env::check_removed_env_vars(|name| std::env::var_os(name))?;
+        }
+
         for i in 0..args.sort.len() {
             for j in (i + 1)..args.sort.len() {
                 if args.sort[i] == args.sort[j] {

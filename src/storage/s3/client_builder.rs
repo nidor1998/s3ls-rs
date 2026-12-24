@@ -79,7 +79,7 @@ impl ClientConfig {
         };
         // Read the same files as the SDK config, so that the addressing style does not come
         // from a different file than the endpoint URL and the region.
-        let profile_files = self.sdk_config_profile_files().unwrap_or_default();
+        let profile_files = self.build_profile_files().unwrap_or_default();
 
         // An unreadable or invalid config file is reported by the SDK when it matters.
         let Ok(profile_set) =
@@ -102,7 +102,6 @@ impl ClientConfig {
     }
 
     fn build_sdk_config_loader(&self) -> ConfigLoader {
-        let region_provider = self.build_region_provider();
         let retry_config = self.build_retry_config();
 
         let mut config_loader = if self.disable_stalled_stream_protection {
@@ -117,9 +116,11 @@ impl ClientConfig {
                 )
         };
 
-        config_loader = config_loader
-            .region(region_provider)
-            .retry_config(retry_config);
+        config_loader = config_loader.retry_config(retry_config);
+
+        if let Some(region_provider) = self.build_region_provider() {
+            config_loader = config_loader.region(region_provider);
+        }
 
         // Select the profile for the whole SDK config, not only for the credentials and the
         // region. Otherwise the remaining profile settings, such as `endpoint_url` in the
@@ -128,7 +129,10 @@ impl ClientConfig {
             config_loader = config_loader.profile_name(profile_name);
         }
 
-        if let Some(profile_files) = self.sdk_config_profile_files() {
+        // The custom file locations apply with every credential, as AWS_CONFIG_FILE and
+        // AWS_SHARED_CREDENTIALS_FILE do. Without a profile, the SDK selects the profile in them
+        // as in its default files (AWS_PROFILE, otherwise `default`).
+        if let Some(profile_files) = self.build_profile_files() {
             config_loader = config_loader.profile_files(profile_files);
         }
 
@@ -137,18 +141,6 @@ impl ClientConfig {
         }
 
         self.load_config_credential(config_loader)
-    }
-
-    // Returns the profile files the SDK config is loaded from, or None for the SDK defaults.
-    //
-    // The custom file locations apply only with a profile credential. With the other
-    // credentials the SDK reads its default locations, as it did before the profile was
-    // applied to the whole SDK config.
-    fn sdk_config_profile_files(&self) -> Option<aws_runtime::env_config::file::EnvConfigFiles> {
-        match &self.credential {
-            S3Credentials::Profile(_) => self.build_profile_files(),
-            _ => None,
-        }
     }
 
     /// Build an [`EnvConfigFiles`] that honors both `--aws-config-file` and
@@ -228,29 +220,38 @@ impl ClientConfig {
     }
 
     /// Build a region provider chain: explicit region -> profile -> default.
-    fn build_region_provider(&self) -> Box<dyn aws_config::meta::region::ProvideRegion> {
+    ///
+    /// Without a profile or access keys, returns the explicit region only, or `None` to let the
+    /// SDK config resolve the region with the default chain of the SDK (environment variables, the
+    /// profile, IMDS). Unlike `or_default_provider()`, that chain reads the profile files of the
+    /// SDK config, so it honors the custom file locations.
+    fn build_region_provider(&self) -> Option<Box<dyn aws_config::meta::region::ProvideRegion>> {
+        let region = self.region.clone().map(Region::new);
+
+        if matches!(
+            &self.credential,
+            S3Credentials::FromEnvironment | S3Credentials::NoSign
+        ) {
+            return region.map(|region| {
+                Box::new(region) as Box<dyn aws_config::meta::region::ProvideRegion>
+            });
+        }
+
         let mut builder = aws_config::profile::ProfileFileRegionProvider::builder();
 
-        if let crate::types::S3Credentials::Profile(ref profile_name) = self.credential {
-            if let Some(profile_files) = self.build_profile_files() {
-                builder = builder.profile_files(profile_files);
-            }
+        if let Some(profile_files) = self.build_profile_files() {
+            builder = builder.profile_files(profile_files);
+        }
+
+        if let S3Credentials::Profile(profile_name) = &self.credential {
             builder = builder.profile_name(profile_name);
         }
 
-        let provider_region = if matches!(
-            &self.credential,
-            crate::types::S3Credentials::FromEnvironment | crate::types::S3Credentials::NoSign
-        ) {
-            RegionProviderChain::first_try(self.region.clone().map(Region::new))
-                .or_default_provider()
-        } else {
-            RegionProviderChain::first_try(self.region.clone().map(Region::new))
+        Some(Box::new(
+            RegionProviderChain::first_try(region)
                 .or_else(builder.build())
-                .or_default_provider()
-        };
-
-        Box::new(provider_region)
+                .or_default_provider(),
+        ))
     }
 
     /// Build retry configuration from CLI settings.
@@ -433,14 +434,14 @@ mod tests {
     fn build_region_provider_explicit() {
         let mut config = default_client_config();
         config.region = Some("us-west-2".to_string());
-        // Just ensure it doesn't panic
-        let _provider = config.build_region_provider();
+        assert!(config.build_region_provider().is_some());
     }
 
     #[test]
     fn build_region_provider_default() {
+        // The region is resolved by the default chain of the SDK config.
         let config = default_client_config();
-        let _provider = config.build_region_provider();
+        assert!(config.build_region_provider().is_none());
     }
 
     #[test]
@@ -727,27 +728,109 @@ mod tests {
         );
     }
 
-    #[test]
-    fn sdk_config_profile_files_only_with_profile_credential() {
-        // The custom file locations are used by the SDK config only with a profile credential,
-        // so the addressing style must not be read from them with the other credentials.
-        let mut config = create_client_config_with_profile("aws");
-        assert!(config.sdk_config_profile_files().is_some());
+    fn create_client_config_without_profile(credential: S3Credentials) -> ClientConfig {
+        let mut config = default_client_config();
+        config.client_config_location.aws_config_file =
+            Some("./test_data/test_config/config_with_default_services".into());
+        config.client_config_location.aws_shared_credentials_file =
+            Some("./test_data/test_config/credentials".into());
+        config.credential = credential;
+        config
+    }
 
-        config.credential = S3Credentials::FromEnvironment;
-        assert!(config.sdk_config_profile_files().is_none());
+    // The environment of the host (e.g. AWS_PROFILE, AWS_REGION, AWS_ENDPOINT_URL) is kept out of
+    // this load.
+    async fn load_sdk_config_without_host_env(config: &ClientConfig) -> SdkConfig {
+        config
+            .build_sdk_config_loader()
+            .empty_test_environment()
+            .load()
+            .await
+    }
 
-        config.credential = S3Credentials::NoSign;
-        assert!(config.sdk_config_profile_files().is_none());
+    #[tokio::test]
+    async fn custom_files_used_without_profile() {
+        // Without --target-profile, --aws-config-file and --aws-shared-credentials-file must still
+        // be read, as AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE are. Otherwise the endpoint,
+        // the region and the credentials silently come from ~/.aws instead.
+        use aws_sdk_s3::config::ProvideCredentials;
 
-        config.credential = S3Credentials::Credentials {
+        let config = create_client_config_without_profile(S3Credentials::FromEnvironment);
+        let sdk_config = load_sdk_config_without_host_env(&config).await;
+
+        assert_eq!(sdk_config.region().unwrap().to_string(), "eu-central-1");
+        assert_eq!(
+            resolve_endpoint_url(&sdk_config),
+            Some("https://default.endpoint.local".to_string())
+        );
+
+        let credentials = sdk_config
+            .credentials_provider()
+            .unwrap()
+            .provide_credentials()
+            .await
+            .unwrap();
+        assert_eq!(credentials.access_key_id(), "my_default_profile_access_key");
+        assert_eq!(
+            credentials.secret_access_key(),
+            "my_default_profile_secret_access_key"
+        );
+    }
+
+    #[tokio::test]
+    async fn custom_files_used_with_no_sign_request() {
+        let config = create_client_config_without_profile(S3Credentials::NoSign);
+        let sdk_config = load_sdk_config_without_host_env(&config).await;
+
+        assert_eq!(sdk_config.region().unwrap().to_string(), "eu-central-1");
+        assert_eq!(
+            resolve_endpoint_url(&sdk_config),
+            Some("https://default.endpoint.local".to_string())
+        );
+        assert!(sdk_config.credentials_provider().is_none());
+    }
+
+    #[tokio::test]
+    async fn custom_files_used_with_access_keys() {
+        // The access keys of the command line are used, and the other settings come from the
+        // custom files.
+        use aws_sdk_s3::config::ProvideCredentials;
+
+        let config = create_client_config_without_profile(S3Credentials::Credentials {
             access_keys: crate::types::AccessKeys {
-                access_key: "access_key".to_string(),
-                secret_access_key: "secret_access_key".to_string(),
+                access_key: "my_access_key".to_string(),
+                secret_access_key: "my_secret_access_key".to_string(),
                 session_token: None,
             },
-        };
-        assert!(config.sdk_config_profile_files().is_none());
+        });
+        let sdk_config = load_sdk_config_without_host_env(&config).await;
+
+        assert_eq!(
+            resolve_endpoint_url(&sdk_config),
+            Some("https://default.endpoint.local".to_string())
+        );
+
+        let credentials = sdk_config
+            .credentials_provider()
+            .unwrap()
+            .provide_credentials()
+            .await
+            .unwrap();
+        assert_eq!(credentials.access_key_id(), "my_access_key");
+    }
+
+    #[tokio::test]
+    async fn explicit_region_and_endpoint_url_take_precedence_over_custom_files_without_profile() {
+        let mut config = create_client_config_without_profile(S3Credentials::FromEnvironment);
+        config.region = Some("my-region".to_string());
+        config.endpoint_url = Some("https://my.endpoint.local".to_string());
+        let sdk_config = load_sdk_config_without_host_env(&config).await;
+
+        assert_eq!(sdk_config.region().unwrap().to_string(), "my-region");
+        assert_eq!(
+            resolve_endpoint_url(&sdk_config),
+            Some("https://my.endpoint.local".to_string())
+        );
     }
 
     #[tokio::test]
