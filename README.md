@@ -1256,15 +1256,15 @@ Human engineers authored the requirements, design specifications, and s3sync ref
 
 ### Quality verification (by AI self-assessment)
 
-Measurements below are taken at v1.5.0 (commit `844203d`, 2026-12-21). The coverage figures are computed from `lcov.info` (the LCOV artifact of a `cargo llvm-cov` run on the maintainer's machine, generated 2026-12-21, after that commit; the files under `src/` and `tests/` and `Cargo.lock` are unchanged since that run). `lcov.info` carries line and function records only, so region and branch coverage are not reported, and the file does not record which test targets produced it — the figures are therefore not attributed to a specific unit/e2e combination. Everything else in the table was re-measured on the commit above (rustc 1.100.1).
+Measurements below are taken at v1.6.0 (commit `5d9a204`, 2026-12-25). The coverage figures are computed from `lcov.info` (the LCOV artifact of a `cargo llvm-cov` run on the maintainer's machine, generated 2026-12-25, after that commit; the files under `src/` and `tests/` and `Cargo.lock` are unchanged since that run). `lcov.info` carries line and function records only, so region and branch coverage are not reported, and the file does not record which test targets produced it — the figures are therefore not attributed to a specific unit/e2e combination. Everything else in the table was re-measured on the commit above (rustc 1.101.0).
 
 | Metric                         | Value                                                         |
 |--------------------------------|---------------------------------------------------------------|
-| Production code                | ~18,000 lines of Rust across 40 source files in `src/`        |
-| Unit tests (in `src/`)         | 642 `#[test]` / `#[tokio::test]` annotations (`cargo test --all-targets`: 641 passed, 1 ignored — a helper that another test runs in an isolated time zone) |
-| Process-level CLI tests        | 8 annotations across 3 `tests/cli_*.rs` files (spawn the built binary; no AWS access needed; all 8 passed) |
+| Production code                | ~18,200 lines of Rust across 41 source files in `src/`        |
+| Unit tests (in `src/`)         | 648 `#[test]` / `#[tokio::test]` annotations (`cargo test --all-targets`: 647 passed, 1 ignored — a helper that another test runs in an isolated time zone) |
+| Process-level CLI tests        | 15 annotations across 4 `tests/cli_*.rs` files (spawn the built binary; no AWS access needed; all 15 passed) |
 | E2E integration tests          | 115 annotations across 8 `tests/e2e_*.rs` files (gated behind `--cfg e2e_test`; run only by the maintainer against live AWS) |
-| Code coverage (`lcov.info`)    | 98.90% lines (116 / 10,528 missed), 98.53% functions (15 / 1,022 missed), over the 37 source files with instrumented code |
+| Code coverage (`lcov.info`)    | 98.91% lines (116 / 10,637 missed), 98.47% functions (16 / 1,043 missed), over the 38 source files with instrumented code |
 | Static analysis (clippy)       | 0 warnings (`cargo clippy --all-features`)                    |
 | Formatting                     | 0 diffs (`cargo fmt --all --check`)                           |
 | Supply chain (cargo-deny)      | Clean (`cargo deny -L error check`); runs per-PR in `ci.yml` and daily at 01:34 UTC in `cargo-deny.yml`; `advisories.ignore = []` |
