@@ -1283,123 +1283,133 @@ The codebase is built through spec-driven development with human review at every
 <details>
 <summary>Click to expand the full assessment</summary>
 
-> Assessment date: 2026-12-23.
+> Assessment date: 2026-12-25.
 >
-> Assessed version: 1.5.0 (tag `v1.5.0`, commit `844203d`). The only later commit on the assessed branch, `11c3853`, changes `README.md` only.
+> Assessed version: 1.6.0 (tag `v1.6.0`, commit `5d9a204`). Later commits on the assessed branch change `README.md` only.
 >
-> **What was read.** Every line of all 40 Rust files under `src/` (18,056 lines, more than half of them test code), `build.rs`, and all 12 Rust files under `tests/` (9,336 lines); also `Cargo.toml`, `deny.toml`, the `.cargo/` configuration, `Dockerfile`, `SECURITY.md`, and the 5 GitHub Actions workflows. `Cargo.lock` (342 packages) was queried for versions, not read line by line.
+> **What was read.** All 41 Rust files under `src/` in full (18,235 lines, of which about 6,100 are not test code), `build.rs`, and all 13 Rust files under `tests/` (9,491 lines); also `Cargo.toml`, `deny.toml`, the `.cargo/` configuration, `Dockerfile`, `SECURITY.md`, and the 5 GitHub Actions workflows. `Cargo.lock` (338 packages) was searched, not read line by line.
 >
-> **What was run** (macOS 27.2.1, rustc 1.100.1):
+> **What was run** (macOS 27.2.1, rustc 1.101.0):
 >
 > | Check | Result |
 > |---|---|
-> | `cargo test --all-targets` | 641 unit tests and 8 process-level tests passed, 0 failed, 1 ignored (a helper that another test runs in a child process) |
-> | `cargo fmt --all --check` | no differences |
-> | `cargo clippy --all-features`, `cargo clippy -- -D warnings` | no warnings |
-> | `cargo deny -L error check` (0.20.2) | advisories, bans, licenses, sources: ok |
+> | `cargo test` | 647 unit tests and 15 process-level tests passed, 0 failed, 1 ignored (a helper that another test runs in a child process) |
+> | `cargo fmt --check` | no differences |
+> | `cargo clippy --all-features -- -D warnings` | no warnings |
+> | `cargo deny check` (0.20.2) | advisories, bans, licenses, sources: ok |
 > | Type-check of the 115 live-AWS tests | compiles; the tests were **not** run |
-> | Release build against local fake S3 servers | see "Experiments" |
+> | Release build against a local fake S3 server | see "Experiments" |
 >
-> **What this assessment cannot show.** It cannot prove that there are no bugs. The live-AWS tests need the maintainer's AWS account and were not run here; `lcov.info`, supplied by the maintainer as the combined result of the unit and live-AWS tests, is the only evidence used here that they ran. No fuzzing, sanitizer run, formal verification, or penetration test was done. Dependencies such as the AWS SDK were not audited. An AI model wrote this assessment; it is not an independent human audit.
+> **What this assessment cannot show.** It cannot prove that there are no bugs. The live-AWS tests need the maintainer's AWS account and were not run here. The maintainer supplied `lcov.info` as the combined coverage of the unit and live-AWS tests; the file itself does not record which tests produced it. No fuzzing, sanitizer run, formal verification, or penetration test was done. Dependencies such as the AWS SDK were not audited. An AI model wrote this assessment; it is not an independent human audit.
 
-**Question addressed.** s3ls only lists. The ways it could harm a user are: (1) a list that is incomplete, duplicated, or wrongly filtered without an error; (2) output distorted by a hostile object name; (3) leaked credentials; (4) an exit code that does not match what happened; (5) unbounded time, memory, or requests.
+**Question addressed.** s3ls only lists. The ways it could harm a user are: (1) a list that is incomplete, duplicated, or wrongly filtered without an error; (2) output distorted by an unusual or hostile object name; (3) leaked credentials; (4) an exit code that does not match what happened; (5) unbounded time, memory, or requests.
 
 #### Surface
 
-- **S3 calls.** Non-test code makes four S3 API calls: `ListObjectsV2` (`src/storage/s3/mod.rs:93`), `ListObjectVersions` (`src/storage/s3/mod.rs:175`), `ListBuckets` (`src/bucket_lister.rs:411`), and `ListDirectoryBuckets` (`src/bucket_lister.rs:472`). `src/` contains no call that reads object contents or that writes, copies, restores, or deletes anything in S3. The live-AWS test code does create and delete buckets and objects.
-- **`unsafe`.** Four `unsafe` blocks exist, all in tests that change environment variables in a separate process (`src/bin/s3ls/tracing_init.rs:99`, `:133`; `src/config/args/tests.rs:2401`, `:2439`). Non-test code has none, but the crate does not declare `#![forbid(unsafe_code)]`.
+- **S3 calls.** Non-test code makes four S3 API calls: `ListObjectsV2` (`src/storage/s3/mod.rs:93`), `ListObjectVersions` (`src/storage/s3/mod.rs:175`), `ListBuckets` (`src/bucket_lister.rs:411`), and `ListDirectoryBuckets` (`src/bucket_lister.rs:472`). It contains no S3 call that reads object contents or that writes, copies, restores, or deletes anything. The live-AWS test code does create and delete buckets and objects.
+- **`unsafe`.** The four `unsafe` blocks are all in tests (`src/bin/s3ls/tracing_init.rs:99`, `:133`; `src/config/args/tests.rs:2401`, `:2439`). Non-test code has none, but the crate does not declare `#![forbid(unsafe_code)]`.
 - **Target.** The prefix is used exactly as typed, without percent-decoding or `..` normalization. `?` or `#` directly after the bucket name, and unsupported ARNs, are rejected with exit code 2. An empty-string target selects bucket listing, so `s3ls "$UNSET_VARIABLE"` lists buckets instead of failing.
-- **Options for the wrong mode** are rejected, not ignored (19 in bucket listing, 3 in object listing).
 
 #### Listing completeness
 
-- **Paging.** A truncated page without a continuation token or key marker is an error, and so is a token or marker identical to the one just sent (`src/storage/s3/mod.rs:544`, `:677`; for buckets, only the repeat check applies: `src/bucket_lister.rs:454`, `:505`). Thirteen unit tests cover these guards. Only an immediate repeat is detected.
-- **Parallel listing.** Up to 64 tasks (default) list sub-prefixes at once; a unit test checks that the limit is respected. An error in any task cancels the others and fails the run.
+- **Paging.** For object listings, a truncated page without a continuation token or key marker is an error. For object and bucket listings, a token or marker identical to the one just sent is an error. Thirteen unit tests cover these guards. Only an immediate repeat is detected.
+- **Parallel listing.** Up to 64 listing tasks (default) work at once; a unit test checks that the limit is respected for the final scans. An error in any task cancels the others and fails the run.
 - **Values missing from a response.** A missing `IsTruncated` is treated as the last page. An entry without a key or `LastModified` is dropped without a message; one dated outside years -9999 to 9999 is dropped with a warning. A missing size is shown as 0.
-- **Filters.** `--filter-larger-size` and `--filter-mtime-after` include the boundary value; `--filter-smaller-size` and `--filter-mtime-before` exclude it. Common-prefix rows pass every filter, and delete markers pass the size and storage-class filters. A regex that fails during matching stops the run with an error. A size suffix ending in lowercase `b` means bits; the help text says so.
-- **Sorted and streaming output.** By default, no entry is printed until the whole listing has succeeded; with `--header`, the header line can still be printed by a run that fails. With `--no-sort`, a run that fails later can leave partial output, with a non-zero exit code.
-- **Changes during a listing.** A listing consists of many requests and is not a snapshot. Objects added or deleted while it runs may or may not appear.
-- **Live-AWS tests, as written.** One compares 16,082 uploaded keys with the listed keys under four configurations. Two list 1,000 entries over 100 pages and require exactly 1,000 output lines. Two page through object versions and delete markers and compare the count of each.
+- **Filters.** `--filter-larger-size` and `--filter-mtime-after` include the boundary value; `--filter-smaller-size` and `--filter-mtime-before` exclude it. Common-prefix rows pass every filter, and delete markers pass the size and storage-class filters. A regex that fails during matching stops the run with an error. A size suffix ending in lowercase `b` means bits.
+- **Sorted and streaming output.** By default, no entry is printed until the whole listing has succeeded; with `--header`, a failed run can still print the header line. With `--no-sort`, a run that fails later can leave partial output, with a non-zero exit code.
+- **Changes during a listing.** A listing can consist of many requests and is not a snapshot. Objects added or deleted while it runs may or may not appear.
+- **Live-AWS tests, as written.** One compares 16,082 uploaded keys with the listed keys under four configurations; it compares sets, so it would not notice duplicates. Two list 1,000 objects in pages of 10 and require exactly 1,000 output lines. Two page through object versions and delete markers and compare how often each occurs.
 
 #### Experiments
 
-The release build was run against local fake S3 servers written for this assessment. They imitate S3's prefix, delimiter, and paging rules; they are not Amazon S3.
+The release build was run against a local fake S3 server written for this assessment. It imitates S3's prefix, delimiter, and paging rules; it is not Amazon S3.
 
-**Comparison with a known answer.** 2,880 runs covered 60 randomly generated key sets, 4 target prefixes, page sizes of 1 to 1,000, no depth limit and `--max-depth` 1 to 3, and three parallelism settings. The keys included non-ASCII characters, `//`, and `..`; a third of the sets were listed with versions and delete markers. Row counts were compared, so missing and duplicated rows would both be detected.
+**Comparison with a known answer.** The expected rows were computed separately from s3ls. Rows were counted, so both missing and duplicated rows would be detected.
 
-- Without `--max-depth`: 720 of 720 runs matched exactly.
-- With `--max-depth`, for key sets without folder-marker objects (keys ending in `/`): all 1,080 runs matched.
-- With `--max-depth`, for key sets with folder-marker objects: 198 of 1,080 runs differed from the default setting's result. This is finding 1 below.
+| Comparison | Runs | Runs that differed |
+|---|---|---|
+| Full recursive listing | 720 | 0 |
+| `--max-depth` 1 to 3, no folder-marker objects (keys ending in `/`) | 1,080 | 0 |
+| `--max-depth` 1 to 3, with folder-marker objects | 1,080 | **47** (finding 1) |
+| Random combinations of the size, time, regex, and storage-class filters | 1,500 | 0 (730 had a non-empty expected result) |
+| Sorting by key, size, date, and pairs of these, with and without `--reverse` | 240 | 0 |
+
+- The first three rows used 60 random key sets, 4 target prefixes each, page sizes of 1, 2, 7, and 1,000, and three parallelism settings. The keys included non-ASCII characters, spaces, `//`, and `..`. A third of the sets were listed with versions and delete markers. The `--summarize` totals were also correct in every run whose rows matched.
+- A paged listing of 2,500 buckets returned each bucket once; with `--bucket-name-prefix`, it returned exactly the 1,000 matching buckets.
 
 **Faulty responses.**
 
 | Response from the server | Result |
 |---|---|
-| HTTP 403; HTTP 500 on every attempt; an error document sent with HTTP 200; an HTML page; an empty body | error, exit 1 |
-| HTTP 500 on some attempts | retried; complete list, exit 0 |
-| Connection closed before the declared length or the final chunk | error, exit 1 |
+| HTTP 403; HTTP 500 on every attempt; an error document sent with HTTP 200; an HTML page; an empty body; connection refused | error, exit 1 |
+| HTTP 500 on every other request | retried; complete list, exit 0 |
+| Connection closed before the declared length | error, exit 1 |
 | Truncated page without a continuation token | error, exit 1 |
+| Error on the second page | exit 1; no entry printed in the default mode, the first page's 10 entries with `--no-sort` |
 | `IsTruncated` missing on a truncated page | **partial list, exit 0** |
-| XML cut off in the middle, but the HTTP message itself complete | **partial list, exit 0** |
-| Two continuation tokens repeated alternately | runs until interrupted |
+| Entry without a key or `LastModified` | **that entry missing, exit 0** |
+| XML cut off, but the HTTP message itself complete | **depends on the position**: of 472 cut positions in a 3-object response, 230 gave a list with missing entries and exit 0 |
+| Two continuation tokens repeated alternately | kept sending requests until stopped |
+| No answer at all | still waiting after 20 seconds; with `--read-timeout-milliseconds 1500` or `--operation-timeout-milliseconds 1500` (and one attempt), exit 1 after 1.6 seconds |
 
-**Unusual keys.** Keys made of spaces, tabs, newlines, carriage returns, U+0001, U+007F, U+0085, and U+202E were returned unchanged in JSON. A key containing U+FFFE, which XML does not allow, made the whole listing fail with exit 1. s3ls does not request S3's `encoding-type=url` option, which exists for such keys.
+**Unusual keys.** Keys containing spaces, tab, newline, carriage return, U+007F, U+0085, U+009B, and U+202E were returned unchanged in JSON. If the response contained U+0001 or U+FFFE as raw characters, or invalid UTF-8, the whole listing failed with exit 1. The same two characters written as XML character references were accepted.
 
-**Early-closed pipe.** With 20,000 rows and a reader that closed after one line, all eight tested modes (five for objects, three for buckets) exited 0 with nothing on stderr.
+**Early-closed pipe.** With a reader that closed after the first bytes, all eight tested modes (five for 20,000 objects, three for 2,500 buckets) exited 0 with nothing on stderr.
 
 #### Output integrity
 
-- In text output, bytes `0x00`–`0x1f` and `0x7f` in keys, prefixes, owner fields, and bucket names are replaced with `\xNN` (`src/display/mod.rs:78`), so a key containing a newline cannot create a false row. `--raw-output` turns this off.
+- In text output, characters `0x00`–`0x1f` and `0x7f` in keys, prefixes, owner fields, and bucket names are replaced with `\xNN` (`src/display/mod.rs:78`), so a key containing a newline cannot create a false row. `--raw-output` turns this off.
 - JSON output is one `serde_json`-encoded object per line. Keys are preserved exactly unless `--show-relative-path` is given.
-- Not escaped in text output: ETag, version ID, storage class, checksum columns, bucket region, and bucket ARN. U+0080–U+009F and Unicode direction characters such as U+202E are not escaped in any column, so a key can look different on some terminals from what it is.
+- Not escaped in text output: ETag, version ID, storage class, checksum columns, restore expiry, bucket region, and bucket ARN. U+0080–U+009F and Unicode direction characters such as U+202E are not escaped in any output format, so a key can look different on some terminals from what it is.
 - With a storage-class column, text output shows a missing storage class as `STANDARD`; JSON omits the field.
 
 #### Credential handling
 
-- The secret key and session token are redacted in s3ls's own debug output. An access key ID of 8 characters or more shows its first and last four. `--help` does not show the credential variables' values (tested). `AccessKeys` is zeroized when dropped.
+- The secret key and session token are redacted in s3ls's own debug output; a run with `-vvv` printed neither. The access key ID is shown with its first and last four characters, so an 8-character ID would be fully visible. `--help` does not show the credential variables' values (tested). `AccessKeys` is zeroized when dropped.
 - A secret typed on the command line can be visible to other users of the same machine. The argument struct `CLIArgs` holds secrets as plain strings with an unredacted `Debug`; the binary does not print it, but a program using s3ls as a library could.
 - `--target-endpoint-url` accepts `http://`, which is unencrypted.
 
 #### Operational semantics
 
-- **Exit codes.** 0: finished, or the reader closed the pipe early. 1: listing error. 2: argument error. 130: Ctrl+C during object listing (tested on Unix for three listing types). Bucket listing installs no Ctrl+C handler; the operating system ends the process.
+- **Exit codes.** 0: finished, or the reader closed the pipe early. 1: runtime error. 2: argument error. 130: Ctrl+C during object listing (tested on Unix for three listing types). Bucket listing installs no Ctrl+C handler; the operating system ends the process.
 - **`-qq`** hides error messages as well; a failed run then shows only its exit code (confirmed by running it).
-- **Environment variables.** Most options can be set by environment variables, some with generic names such as `STORAGE_CLASS`, `MAX_KEYS`, and `NO_SORT`. With `STORAGE_CLASS=GLACIER` set, a bucket of standard objects was listed as empty with exit 0. Version 1.5.0 removed this for `--recursive`, `--max-depth`, `--sort`, `--reverse`, `--header`, `--json`, and `--tsv`.
+- **Environment variables.** Since version 1.6.0, options that select, filter, sort, or format the list are not read from environment variables. If one of the 36 variables that are no longer read is set, s3ls exits with code 2 and names it. This was confirmed with `STORAGE_CLASS`; unit tests check every name on the list. Some of these names are generic, such as `JSON` and `SORT`, so a variable set for another tool can stop s3ls from starting. Connection, performance, logging, retry, and timeout options are still read from the environment.
+- **Configuration files.** Before version 1.6.0, `--aws-config-file` was ignored without `--target-profile`, so a different storage could be listed than intended. In 1.6.0, a run with a custom file and no profile used the endpoint in that file.
 - **Time and memory.** s3ls sets no timeout of its own unless one is given, and makes up to 10 attempts per request. In the default sorted mode, all entries are held in memory; `--no-sort` uses bounded queues.
 - **Panics.** Non-test code has 12 `unwrap`/`expect` calls. From reading them, none can be triggered by data returned by S3. A panic in a release build aborts the process.
 
 #### Supply chain and CI
 
-- `Cargo.lock` resolves aws-sdk-s3 1.166.0, tokio 1.54.2, and rustls 0.23.49, and contains no `openssl-sys`. `deny.toml` ignores no advisories and rejects unknown sources.
+- `Cargo.lock` resolves aws-sdk-s3 1.166.0, tokio 1.55.0, and rustls 0.23.49, and contains no `openssl-sys`. `deny.toml` ignores no advisories and rejects unknown sources.
 - CI builds and tests 7 targets on Linux, Windows, and macOS, and runs `cargo fmt`, `cargo clippy`, and `cargo deny`. Release builds use `--locked` and carry build-provenance attestations.
-- CI does not run the live-AWS tests or measure coverage; both depend on the maintainer. CI test jobs do not use `--locked`. All but one of the referenced actions are pinned by version tag, not by commit hash.
+- CI does not run the live-AWS tests or measure coverage; both depend on the maintainer. The CI test jobs and the `Dockerfile` do not use `--locked`. All but one of the referenced actions are pinned by version tag, not by commit hash.
 
 #### Coverage measurement
 
-`lcov.info` was generated on 2026-12-21, after the last change to the source, tests, and `Cargo.lock`.
+`lcov.info` is dated 2026-12-25, after the last change to the source, tests, and `Cargo.lock`.
 
 | Measure | Executed | Total | Rate |
 |---|---|---|---|
-| Lines (file summaries) | 10,412 | 10,528 | 98.90% |
-| Functions (file summaries) | 1,007 | 1,022 | 98.53% |
-| Non-test lines only (computed here from per-line records) | 3,198 | 3,243 | 98.61% |
+| Lines (file summaries) | 10,521 | 10,637 | 98.91% |
+| Functions (file summaries) | 1,027 | 1,043 | 98.47% |
+| Non-test lines only (computed here from per-line records) | 3,171 | 3,216 | 98.60% |
 
-- The first two rows include test code inside `src/`. The per-line records (10,059 lines, 57 not executed) do not add up to the file summaries; the summaries give the lower rate.
-- Of the 45 non-test lines not executed, most are arguments of log messages. The others include the listing-mode broken-pipe branches in `src/bin/s3ls/main.rs` and write-error handling for stderr and the completion script.
+- The first two rows include test code inside `src/`. The per-line records (10,151 lines, 58 not executed) do not add up to the file summaries; the summaries give the lower rate of executed lines.
+- Of the 45 non-test lines not executed, more than half belong to log messages. The others include the broken-pipe branches in `src/bin/s3ls/main.rs` and write-error handling for stderr and the completion script.
 - The file has no branch data. Coverage shows that a line ran, not that its result was checked.
 
 #### Findings
 
-No case was found in which a full listing (without `--max-depth`) of well-formed S3 responses was incomplete, duplicated, or wrong. No code that changes S3 data was found, and no credential leak in the program's own output. The following problems and limits were found:
+No case was found in which a full listing (without `--max-depth`) of well-formed S3 responses was incomplete, duplicated, or wrong. No code that changes S3 data was found, and no secret was found in the program's own output. The following problems and limits were found:
 
-1. **`--max-depth` treats folder-marker objects inconsistently.** For a bucket holding `foo/`, `foo/a`, and `empty/`, `--recursive --max-depth 1 --summarize` reported 0 objects by default and 2 objects with `--max-parallel-listings 1`; the second run printed `foo/` both as an object and as a prefix. Both exited 0. S3 Express One Zone buckets use the sequential method by default. With default settings, the sequential behavior also appears from `--max-depth 4`. Listings without `--max-depth` are not affected.
-2. **Some malformed responses give a partial list with exit 0**: a missing `IsTruncated`, XML cut off inside a complete HTTP message, and entries without a key or date. This needs a faulty service or proxy; an ordinary dropped connection was detected.
-3. **A key containing a character that XML forbids can make the whole listing fail.** The failure is reported with exit 1. This was seen with the fake server and was not tested on Amazon S3.
-4. **Generic environment variable names can silently change results**, as shown above for `STORAGE_CLASS`.
-5. **An empty target lists buckets, and `-qq` hides errors.** Both can hide a mistake in a script.
+1. **`--max-depth` treats folder-marker objects inconsistently.** For a bucket holding `foo/`, `foo/a`, and `empty/`, `--recursive --max-depth 1 --summarize` reported 0 objects by default and 2 objects with `--max-parallel-listings 1`; the second run printed `foo/` both as an object and as a prefix. Both exited 0. In all 47 differing runs, the only difference was a folder marker at the depth limit shown as an object, in addition to or instead of the prefix row. By default, this affects depths of 4 or more; S3 Express One Zone buckets, which are listed sequentially by default, are affected at any depth. Listings without `--max-depth` are not affected.
+2. **Some malformed responses give a partial list with exit 0**: a missing `IsTruncated`, XML cut off inside a complete HTTP message, and entries without a key or date. This needs a faulty service or proxy; a connection dropped in the middle of a response was detected.
+3. **A response containing a character that XML forbids can make the whole listing fail.** The failure is reported with exit 1. s3ls does not request S3's `encoding-type=url` option, which exists for such keys. This was seen with the fake server and was not tested on Amazon S3.
+4. **An empty target lists buckets, and `-qq` hides errors.** Both can hide a mistake in a script.
+5. **Without a timeout option, a server that accepts a connection and never answers can keep s3ls waiting**, and a server that alternates between continuation tokens can keep it running, until it is interrupted.
 6. **Some text columns and Unicode control characters are not escaped.**
-7. **Some live-AWS tests prove less than their names suggest.** The two broken-pipe tests check the exit code of `head`, not of s3ls. Four S3 Express One Zone tests pass as "skipped" if the bucket cannot be created. The restore-status tests use only objects that were never restored. The request-payer test runs as the bucket owner.
-8. **Features without a live-AWS test.** No live-AWS test uses an access point ARN, which is new in 1.5.0, or a custom endpoint. Unit tests cover how these inputs are interpreted. The repository contains no test against an S3-compatible service other than Amazon S3.
+7. **Some live-AWS tests prove less than their names suggest.** The two broken-pipe tests check the exit code of `head`, not of s3ls. Four S3 Express One Zone tests pass without testing anything if the bucket cannot be created. The restore-status tests use only objects that were never restored. The request-payer test runs as the bucket owner.
+8. **Features without a live-AWS test.** No live-AWS test uses an access point ARN or a custom endpoint. Unit tests cover how these inputs are interpreted. The repository contains no test against an actual S3-compatible service other than Amazon S3.
 
 #### Is the software reliable?
 
@@ -1409,19 +1419,19 @@ For readers who are not software engineers:
 - **Will the list be complete and correct?** For an ordinary full listing on Amazon S3, the evidence says yes. If a request fails, the program reports an error instead of presenting a short list as complete. The exceptions found need special conditions: the `--max-depth` option used with "folder" objects, or a service that sends damaged answers.
 - **Can it leak my password or keys?** Its own messages hide the secret parts. Do not type a secret key directly into the command, because other users of the same computer may be able to see it.
 - **How do I know that it worked?** Check the exit code, the number a program returns when it ends. 0 means that it finished, or that the program reading its output stopped early. Any other number means that the list must not be treated as complete.
-- **It was written by AI. Does that matter?** This assessment judged what the code does, not who wrote it. Being written by AI is neither evidence that it is wrong nor evidence that it is right. The code can be read and the tests can be repeated by anyone. An independent human audit is not part of the evidence here.
-- **What remains unknown?** Whether there are bugs that nobody has found. That is true of all software of this kind, and reading and testing cannot rule it out.
+- **It was written by AI. Does that matter?** This assessment judged what the code does, not who wrote it. Being written by AI is neither evidence that it is wrong nor evidence that it is right. Anyone can read the code and repeat the local tests. An independent human audit is not part of the evidence here.
+- **What remains unknown?** Whether there are bugs that nobody has found. Reading and testing cannot rule that out, for this or any similar software.
 
 #### Conclusion: can s3ls be relied on?
 
-**Yes, for its intended purpose: listing buckets and objects on Amazon S3.** It cannot damage the data it lists, and no wrong result was found for an ordinary full listing. This is a judgment from the evidence above, not a guarantee.
+**Yes, for its intended purpose: listing buckets and objects on Amazon S3.** It contains no function that could change or delete the data it lists, and no wrong result was found for an ordinary full listing. This is a judgment from the evidence above, not a guarantee.
 
 **Rely on it under these conditions:**
 
 - Check the exit code in scripts.
 - Use `--json` when another program reads the output.
 - Do not depend on object counts from `--max-depth` if the bucket contains folder-marker objects.
-- Make sure that no unrelated environment variable has the name of an s3ls option.
+- Set a timeout option for unattended runs.
 
 **Do not rely on it alone** when an error would be costly, for example when deciding what to delete or proving that a backup is complete. Confirm the result by a second, independent method. Treat results from services other than Amazon S3 as unverified.
 
@@ -1429,8 +1439,8 @@ For readers who are not software engineers:
 
 The scale is this assessment's own judgment, not a measurement: 10 would mean no known defect together with independent human verification, and 5 would mean that ordinary results need to be double-checked.
 
-- **Supporting the rating:** no ability to modify S3; exact results in all 720 full-listing comparisons; request failures reported as errors; all local tests passing; 98.61% of non-test lines executed.
-- **Points deducted:** one for behavior that can mislead without an error (findings 1, 2, 4, and 5); one for limits of the evidence (live-AWS tests not run in CI or for this assessment, findings 7 and 8, and no independent human audit).
+- **Supporting the rating:** no ability to modify S3; exact results in all 720 full-listing, 1,500 filter, and 240 sorting comparisons; failed requests reported as errors; all local tests passing; 98.60% of non-test lines executed.
+- **Points deducted:** one for behavior that can mislead or stall without an error (findings 1, 2, 4, and 5); one for limits of the evidence (live-AWS tests not run in CI or for this assessment, findings 7 and 8, and no independent human audit).
 
 </details>
 
